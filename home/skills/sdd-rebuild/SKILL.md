@@ -85,6 +85,12 @@ Handle these `reason`s instead of stopping; any other one falls under rule 11.
   `ambiguous`: ask which candidate is the one just created, then `claim --dir`. `mismatch` and `secret`: report and stop.
 - `verify` or `focus` `mismatch-documents`: report the `failures` and stop.
 
+`save --refresh-source` is for one case: `check` reports `source_changed` while the phase is still `deciding`. After the
+maintainer agrees, run it to take a new snapshot, reread the documents that changed, and set the `decision` of every
+affected item back to `null` so the maintainer decides it again. It cannot be used after confirmation: continue with
+the original snapshot, or, when no document has been generated yet and the maintainer agrees, go back to `deciding`.
+A `frozen` progress is handled the same way.
+
 ## Stage 1 — Start
 
 Run `check` (with `--old <path>` when the path is known). When no path is given, ask the maintainer for one; do not
@@ -129,6 +135,10 @@ When the new project already has a constitution or specs (`check`: `constitution
 one item at a time: the maintainer decides whether an old feature matches an existing spec (`existing_spec`), is
 generated separately, or is dropped. Existing specs are never changed.
 
+When the new project already has a constitution, also present how its principles and governance rules differ from the
+old ones, one item at a time. The maintainer decides `keep` (the existing constitution stays as it is) or `amend`.
+On `amend`, only the additions and changes go to `speckit-constitution` (in Stage 7, after confirmation), which must everything else to stay as it is.
+
 ## Stage 5 — Decide item by item
 
 Ask first whether to keep everything as it is or go through the items. Doubts and `pending` items are always asked
@@ -138,6 +148,8 @@ contradiction, quote both sides and ask which holds. Order the features so depen
 is not in the old project is not added; point to `/sdd-grill`.
 
 ## Stage 6 — Summary and confirmation
+
+Decide `language` before asking for confirmation, because the constitution and the specs are both generated in it.
 
 Run `preview`, fix what it reports, then present kept, modified, merged and dropped items, the conclusion of each
 doubt, the source of each item (document or code), the constitution action and the order of the specs. After the
@@ -150,7 +162,11 @@ all of: the passage of each `from` item in the old constitution (from `show`; a 
 requirements of those items whose `status` is not `dropped`, the entry's `changes`, and the `result` of every doubt
 whose `target` is this entry. Where a change or a `result` differs from the old text, it replaces that text. Afterwards
 compare both ways: every confirmed rule is present, and any extra rule is removed or first asked about; a rule kept
-with the maintainer's consent is added to `target.governance` with `from: []`. Record `generation.constitution` as
+with the maintainer's consent is added to `target.governance` with `from: []`. A rule that was already in the new
+project's constitution is not an extra rule and MUST NOT be removed; only a rule this run added without a basis is
+removed or asked about. When an existing rule was changed or lost, report it. The constitution is generated in the
+decided language (Traditional Chinese by default, normative words in English; follow the language of the new
+project's existing documents when it differs), so decide `language` before the confirmation in Stage 6. Record `generation.constitution` as
 `written`, then `reviewed`; when the action is `keep` or `none` it is `not-needed`.
 
 ## Stage 8 — Specs

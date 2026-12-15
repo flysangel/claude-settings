@@ -300,3 +300,27 @@ def test_readme_distinguishes_secret_files_by_name_from_files_with_secret_lines(
     body = " ".join(text(README_MD).split())
     assert "含疑似機密的檔案不會被開啟" not in body
     assert "依檔名判定為機密的檔案" in body and "仍可讀" in body and "遮蔽" in body
+
+
+def test_existing_constitution_is_compared_and_never_pruned():
+    body = text(SKILL_MD)
+    four = section(body, "## Stage 4", "## Stage 5")
+    seven = section(body, "## Stage 7", "## Stage 8")
+    for words in ("`keep`", "`amend`", "constitution"):
+        assert words in four, words
+    for words in ("`amend`", "already in the new project's constitution", "MUST NOT be removed", "report it"):
+        assert words in (four + seven), words
+
+
+def test_refresh_source_purpose_and_timing_are_explained():
+    using = section(text(SKILL_MD), "## Using the script", "## Stage 1")
+    for words in ("`source_changed`", "`deciding`", "`null`", "after confirmation", "`frozen`"):
+        assert words in using.replace("cannot be used after confirmation", "after confirmation"), words
+
+
+def test_constitution_language_is_decided_before_confirmation():
+    body = text(SKILL_MD)
+    six = section(body, "## Stage 6", "## Stage 7")
+    seven = section(body, "## Stage 7", "## Stage 8")
+    assert "`language`" in six and "before" in six
+    assert "decided language" in seven and "Traditional Chinese" in seven
