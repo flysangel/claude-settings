@@ -71,9 +71,9 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 **Independent Test**: 讓外部模型留下未完成任務，流程停止、後面的 spec 未開始；再次執行由 Claude 實作。
 
-- [ ] T016 [US3] 在 `SD` 實作做失敗停止與違規代碼（`no-change`、`worker-timeout`、`history-rewritten`、`tasks-changed`、`unexpected-files`、`commit-failed`、push 阻擋檢查 D11；未完成工作放獨立 commit、違規變更不還原），以及 spec 狀態的修復規則（`next.repair`、`next_phase: implement`、`state: failed`，data-model.md「spec 的狀態」）
-- [ ] T017 [US3] 在 `tests/unit/test_sdd_drive_external.py` 新增做失敗測試：每個代碼、後面的 spec 未開始、沒有換手、測試不通過的修復、push 失敗、改 spec、改寫歷史、改紀錄
-- [ ] T018 [US3] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3、Stage 4：其他工具 `failed`／`verify-failed` 的停止回報與新代碼說明、以 `next.repair` 說明下次由 Claude 修復
+- [X] T016 [US3] 在 `SD` 實作做失敗停止與違規代碼（`no-change`、`worker-timeout`、`history-rewritten`、`tasks-changed`、`unexpected-files`、`commit-failed`、push 阻擋檢查 D11；未完成工作放獨立 commit、違規變更不還原），以及 spec 狀態的修復規則（`next.repair`、`next_phase: implement`、`state: failed`，data-model.md「spec 的狀態」）
+- [X] T017 [US3] 在 `tests/unit/test_sdd_drive_external.py` 新增做失敗測試：每個代碼、後面的 spec 未開始、沒有換手、測試不通過的修復、push 失敗、改 spec、改寫歷史、改紀錄
+- [X] T018 [US3] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3、Stage 4：其他工具 `failed`／`verify-failed` 的停止回報與新代碼說明、以 `next.repair` 說明下次由 Claude 修復
 
 ---
 
@@ -83,9 +83,9 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 **Independent Test**: 被排除或無設定檔時啟動其他模型次數為 0；設定檔損壞時不開任何子 session。
 
-- [ ] T019 [US4] 在 `SD` 完成 `next.external` 的不允許理由順序（`no-settings`、`no-models`、`excluded`、`project-unknown`、`failed-before`），並在每次啟動外部行程（含「列檔案」）前重新檢查，確保兩批之間才被排除也不啟動
-- [ ] T020 [US4] 在 `tests/unit/test_sdd_drive_external.py` 新增測試：排除、專案無法辨識、兩批之間才排除、無設定檔（缺少 sdd-models 仍可執行，工作說明不變）、`invalid`／`conflict`／無法讀取時 `claude` 啟動 0 次
-- [ ] T021 [US4] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 1 宣布與規則 8 第 1 條（不允許時用 Claude 並寫出 `next.external.reason`）
+- [X] T019 [US4] 在 `SD` 完成 `next.external` 的不允許理由順序（`no-settings`、`no-models`、`excluded`、`project-unknown`、`failed-before`），並在每次啟動外部行程（含「列檔案」）前重新檢查，確保兩批之間才被排除也不啟動
+- [X] T020 [US4] 在 `tests/unit/test_sdd_drive_external.py` 新增測試：排除、專案無法辨識、兩批之間才排除、無設定檔（缺少 sdd-models 仍可執行，工作說明不變）、`invalid`／`conflict`／無法讀取時 `claude` 啟動 0 次
+- [X] T021 [US4] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 1 宣布與規則 8 第 1 條（不允許時用 Claude 並寫出 `next.external.reason`）
 
 ---
 
@@ -95,11 +95,11 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 **Independent Test**: 兩個改不同檔案的 `[P]` 任務同時執行；改同一檔案的兩個任務不同時。
 
-- [ ] T022 [US5] 在 `SD` 實作挑選候選與「列檔案」（D3、D4）：標題界線、依序任務、相依、同檔案、檔案不明、`needs-files`；報告逐一驗證，不合格視為檔案不明
-- [ ] T023 [US5] 在 `SD` 實作用量查詢與上限（D6）：`agy usage --json`（60 秒、只讀 `id` 與 `remaining_fraction`）、依模型 id 開頭選 bucket、009 的 `batch_cap`、查不到或 `copilot` 時上限 2、每批前重新計算；批次紀錄寫入 `remaining_percent`、上限與各任務 `tool`／`model`／`code`
-- [ ] T024 [US5] 在 `SD` 實作同批同時啟動與整批檢查（D9）：一個失敗時等其他任務做完並保留完成者、不開始新任務；失敗與不能用同時發生以失敗為準；`head-moved`、`tasks-changed` 警告
-- [ ] T025 [US5] 在 `tests/unit/test_sdd_drive_external.py` 新增平行測試：界限值、兩個 bucket、每種查不到、`copilot`、兩批之間用量改變、不呼叫 Claude 的探測、以時間重疊確認同時執行、同檔案不同時、一批中一個失敗、一批中模型變不能用
-- [ ] T026 [US5] 更新 `home/skills/sdd-drive/SKILL.md` 的批次回報（`tool`、`code`、`remaining_percent` 說明、查不到時上限為 2）與 brief 內容規則
+- [X] T022 [US5] 在 `SD` 實作挑選候選與「列檔案」（D3、D4）：標題界線、依序任務、相依、同檔案、檔案不明、`needs-files`；報告逐一驗證，不合格視為檔案不明
+- [X] T023 [US5] 在 `SD` 實作用量查詢與上限（D6）：`agy usage --json`（60 秒、只讀 `id` 與 `remaining_fraction`）、依模型 id 開頭選 bucket、009 的 `batch_cap`、查不到或 `copilot` 時上限 2、每批前重新計算；批次紀錄寫入 `remaining_percent`、上限與各任務 `tool`／`model`／`code`
+- [X] T024 [US5] 在 `SD` 實作同批同時啟動與整批檢查（D9）：一個失敗時等其他任務做完並保留完成者、不開始新任務；失敗與不能用同時發生以失敗為準；`head-moved`、`tasks-changed` 警告
+- [X] T025 [US5] 在 `tests/unit/test_sdd_drive_external.py` 新增平行測試：界限值、兩個 bucket、每種查不到、`copilot`、兩批之間用量改變、不呼叫 Claude 的探測、以時間重疊確認同時執行、同檔案不同時、一批中一個失敗、一批中模型變不能用
+- [X] T026 [US5] 更新 `home/skills/sdd-drive/SKILL.md` 的批次回報（`tool`、`code`、`remaining_percent` 說明、查不到時上限為 2）與 brief 內容規則
 
 **Checkpoint**: 全部 user story 完成。
 

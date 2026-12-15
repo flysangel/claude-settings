@@ -7,9 +7,11 @@ SDD_DRIVE_TOOLS and the settings of /sdd-models are written to the temporary HOM
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -700,3 +702,494 @@ def test_work_description_for_claude_is_unchanged_without_other_tools(m, tmp_pat
     assert "Taking over" not in plain and "Repairing" not in plain
     run_phase(m, root, SPEC, "implement")
     assert calls(tmp_path)[0]["stdin"] == plain
+
+
+# ======================================================== T017 a task that fails stops the run
+
+FAILED_REPORT = {"result": "failed", "summary": "tried", "reason": "The design does not name the format."}
+PARALLEL = """# Tasks: alpha
+
+## Phase 1: Core
+
+- [ ] T001 [P] Write src/t001.txt
+- [ ] T002 [P] Write src/t002.txt
+- [ ] T003 [P] Write src/t003.txt
+"""
+
+
+def lists(*numbers: int) -> dict:
+    """The listing in which every task changes only the file the fake worker writes by default."""
+    return {f"T{number:03d}": [f"src/t{number:03d}.txt"] for number in numbers}
+
+
+@pytest.mark.parametrize("scenario,outcome,code,paths,committed", [
+    ({"report": FAILED_REPORT}, "failed", "child-failed", [], True),
+    ({"report": {**FAILED_REPORT, "result": "needs-files"}}, "verify-failed", "needs-files", [], True),
+    ({"hang": True, "report": None}, "verify-failed", "worker-timeout", [], True),
+    ({"git": [["switch", "--quiet", "-c", "other"]]}, "verify-failed", "history-rewritten", [], False),
+    ({"git": [["commit", "--quiet", "--amend", "--allow-empty", "-m", "rewritten"]]}, "verify-failed",
+     "history-rewritten", [], False),
+    ({"git": [["update-ref", "refs/remotes/origin/main", "HEAD"]]}, "verify-failed", "pushed", [], False),
+    ({"files": {f"specs/{SPEC}/spec.md": "changed\n", "src/t001.txt": "x\n"}}, "verify-failed", "protected-changed",
+     [f"specs/{SPEC}/spec.md"], True),
+    ({"files": {".specify/memory/constitution.md": "changed\n", "src/t001.txt": "x\n"}}, "verify-failed",
+     "protected-changed", [".specify/memory/constitution.md"], True),
+    ({"files": {".specify/templates/new.md": "new\n", "src/t001.txt": "x\n"}}, "verify-failed", "protected-changed",
+     [".specify/templates/new.md"], True),
+    ({"files": {"specs/002-beta/note.md": "new\n", "src/t001.txt": "x\n"}}, "verify-failed", "protected-changed",
+     ["specs/002-beta/note.md"], True),
+    ({"append": {f"specs/{SPEC}/tasks.md": "- [ ] T009 More\n"}}, "verify-failed", "tasks-changed",
+     [f"specs/{SPEC}/tasks.md"], True),
+], ids=["child-failed", "needs-files", "timeout", "switched", "amended", "pushed", "spec", "constitution", "template",
+        "other-spec", "tasks"])
+def test_failure_stops_the_run(m, tmp_path, monkeypatch, scenario, outcome, code, paths, committed):
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, runs={"*": {"T001": scenario}})
+    if code == "worker-timeout":
+        timing(monkeypatch, task_seconds=4)
+    root = project(tmp_path, SEQUENTIAL, specs={"002-beta": {"plan": True, "tasks": (0, 2)}})
+    result = external(m, root)
+    attempt = only_attempt(result)
+    assert (attempt["outcome"], attempt["detail"]["code"], attempt["detail"]["paths"]) == (outcome, code, paths), \
+        result.describe()
+    assert attempt["counts_as_failure"] is True and attempt["failure"]["tasks"] == ["T001"]
+    assert attempt["failure"]["reason"] and attempt["failure"]["kind"] == "other"
+    if code == "child-failed":
+        assert attempt["failure"]["reason"] == FAILED_REPORT["reason"]
+    assert attempt["batches"][0]["tasks"][0]["result"] == "failed"
+    assert result.json["failures"] == {"implement": 1}
+
+    # Nothing else starts: not the next task, model or spec, and not Claude.
+    assert run_names(tmp_path) == [("gemini-a", "T001")] and calls(tmp_path) == []
+    if code != "tasks-changed":
+        assert tasks_bytes(root) == SEQUENTIAL.encode("utf-8")
+    assert commits(root)[0] == (f"chore({SPEC}): unfinished work of T001" if committed else
+                                "rewritten" if "--amend" in str(scenario) else "initial")
+    assert (root / "src" / "t001.txt").is_file()
+    # What broke a rule is neither committed nor put back.
+    dirty = git_run(root, "status", "--porcelain", "--untracked-files=all")
+    assert all(path in dirty for path in paths)
+
+    data = status(m, root)
+    assert (data["next"]["spec"], data["next"]["phase"], data["next"]["repair"]) == (SPEC, "implement", True)
+    assert data["next"]["external"] == {"allowed": False, "reason": "failed-before"}
+    assert next(row for row in data["specs"] if row["spec"] == SPEC)["state"] == "failed"
+
+
+def test_records_changed_by_a_tool_are_put_back(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    names = [f".specify/sdd-drive/{name}" for name in ("state.json", "batches.json", ".gitignore")]
+    fake(monkeypatch, runs={"*": {"T001": {"files": {name: "{}" for name in names}}}})
+    root = project(tmp_path, SEQUENTIAL)
+    attempt = only_attempt(external(m, root))
+    assert (attempt["outcome"], attempt["detail"]["code"]) == ("verify-failed", "protected-changed")
+    assert sorted(attempt["detail"]["paths"]) == sorted(names)
+    assert read_state(root)["attempts"][0]["outcome"] == "verify-failed"
+    assert read_batches(root)["batches"][0]["tasks"][0]["result"] == "failed"
+    assert own_file(root, ".gitignore").read_bytes() == OWN_GITIGNORE
+
+
+def test_commit_refused_by_a_hook(m, tmp_path):
+    settings(tmp_path, *ALL_MODELS)
+    root = project(tmp_path, SEQUENTIAL)
+    hook = root / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_bytes(b"#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    attempt = only_attempt(external(m, root))
+    assert (attempt["outcome"], attempt["detail"]["code"]) == ("verify-failed", "commit-failed")
+    assert attempt["failure"]["kind"] == "tooling" and "src/t001.txt" in attempt["detail"]["paths"]
+    assert commits(root) == ["initial"] and (root / "src" / "t001.txt").is_file()
+    assert run_names(tmp_path) == [("gemini-a", "T001")]
+
+
+def test_claude_repairs_a_failed_implement(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, runs={"*": {"T002": {"report": FAILED_REPORT}}})
+    root = project(tmp_path, SEQUENTIAL)
+    external(m, root)
+    refused = external(m, root)
+    assert (refused.code, refused.json["reason"], refused.json["detail"]) == (1, "external-not-allowed", "failed-before")
+    attempt = only_attempt(run_phase(m, root, SPEC, "implement", "opus"))
+    assert (attempt["tool"], attempt["outcome"]) == ("claude", "succeeded")
+    brief = calls(tmp_path)[0]["stdin"]
+    assert "## Repairing" in brief and "child-failed" in brief and "## Taking over" not in brief
+    data = status(m, root)
+    assert (data["next"]["phase"], data["next"]["repair"]) == ("test", False)
+
+
+def test_claude_repairs_when_the_tests_fail_afterwards(m, tmp_path):
+    settings(tmp_path, "agy/gemini-a")
+    root = project(tmp_path, SEQUENTIAL, command=FAIL_CMD)
+    assert only_attempt(external(m, root))["outcome"] == "succeeded"
+    tested = drive(m, root, "test", "--spec", SPEC)
+    assert tested.json["passed"] is False
+    data = status(m, root)  # every task is checked off, and still implement comes next
+    assert (data["next"]["action"], data["next"]["phase"], data["next"]["repair"]) == ("run", "implement", True)
+    assert data["next"]["external"] == {"allowed": False, "reason": "failed-before"}
+    assert only_attempt(run_phase(m, root, SPEC, "implement", "opus"))["tool"] == "claude"
+    assert "## Repairing" in calls(tmp_path)[0]["stdin"]
+    assert status(m, root)["next"]["repair"] is False
+
+
+@pytest.mark.parametrize("pushurl", [False, True])
+def test_push_does_not_reach_the_remote(m, tmp_path, monkeypatch, pushurl):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, runs={"*": {"T001": {"git": [["push", "origin", "HEAD:refs/heads/main"]]}}})
+    root = project(tmp_path, SEQUENTIAL)
+    bare = tmp_path / "bare.git"
+    git_run(tmp_path, "init", "--quiet", "--bare", str(bare))
+    git_run(root, "remote", "add", "origin", bare.as_posix())
+    if pushurl:
+        git_run(root, "remote", "set-url", "--push", "origin", bare.as_posix())
+    assert only_attempt(external(m, root))["outcome"] == "succeeded"
+    (done,) = [event["git"] for event in log(tmp_path) if event["event"] == "end" and event["name"] == "T001"]
+    assert done[0]["code"] != 0
+    assert git_run(bare, "for-each-ref") == ""
+    git_run(root, "push", "--quiet", "origin", "HEAD:refs/heads/main")  # only the tool was kept from it
+
+
+def test_secrets_in_the_output_are_not_recorded(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    value = "ghp_" + "a" * 30
+    fake(monkeypatch, runs={"*": {"T001": {
+        "output": f"working\ntoken {value}\nstopped",
+        "report": {"result": "failed", "summary": f"used {value}", "reason": f"refused {value}"}}}})
+    root = project(tmp_path, SEQUENTIAL)
+    result = external(m, root)
+    attempt = only_attempt(result)
+    assert "stopped" in attempt["detail"]["text"] and "not shown" in attempt["detail"]["text"]
+    assert value not in result.text
+    for name in ("state.json", "batches.json"):
+        assert value not in own_file(root, name).read_bytes().decode("utf-8")
+
+
+# ======================================================== T020 excluded projects and settings that cannot be used
+
+
+def exclude(root: Path) -> dict:
+    return {"path": os.path.realpath(root), "root_commit": None, "added_at": "2026-01-01T00:00:00Z"}
+
+
+def claude_only(m, root: Path, tmp_path: Path, reason: str) -> None:
+    assert status(m, root)["next"]["external"] == {"allowed": False, "reason": reason}
+    refused = external(m, root)
+    assert (refused.code, refused.json["reason"], refused.json["detail"]) == (1, "external-not-allowed", reason)
+    assert not own_file(root, "state.json").exists() and log(tmp_path) == [] and calls(tmp_path) == []
+    assert only_attempt(run_phase(m, root, SPEC, "implement"))["tool"] == "claude"
+    assert log(tmp_path) == []
+
+
+def test_excluded_project_uses_only_claude(m, tmp_path):
+    root = project(tmp_path, SEQUENTIAL)
+    settings(tmp_path, *ALL_MODELS, excluded=[exclude(root)])
+    shown = status(m, root)["external"]
+    assert shown["excluded"] is True and shown["excluded_by"]
+    claude_only(m, root, tmp_path, "excluded")
+
+
+def test_empty_model_list_comes_before_the_exclusion(m, tmp_path):
+    root = project(tmp_path, SEQUENTIAL)
+    settings(tmp_path, excluded=[exclude(root)])
+    claude_only(m, root, tmp_path, "no-models")
+
+
+def test_project_that_cannot_be_identified_uses_only_claude(m, tmp_path, monkeypatch):
+    module = m.load_models()
+
+    def unknown(config, root):
+        raise module.ProjectUnknown("git failed")
+
+    monkeypatch.setattr(module, "find_exclusion", unknown)
+    settings(tmp_path, *ALL_MODELS)
+    root = project(tmp_path, SEQUENTIAL)
+    assert status(m, root)["external"]["excluded"] is None
+    claude_only(m, root, tmp_path, "project-unknown")
+
+
+def test_excluded_between_two_batches(m, tmp_path, monkeypatch):
+    root = project(tmp_path, "# Tasks: alpha\n\n- [ ] T001 One\n- [ ] T002 [P] Two\n- [ ] T003 [P] Three\n")
+    path = settings(tmp_path, *ALL_MODELS, excluded=[exclude(root)])
+    excluded = path.read_bytes().decode("utf-8")
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, runs={"*": {"T001": {"files": {"src/t001.txt": "x\n", str(path): excluded}}}})
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", "not-allowed"),
+                                   ("claude", "sonnet", "succeeded", None)], result.describe()
+    assert run_names(tmp_path) == [("gemini-a", "T001")]  # not even the listing of the files
+
+
+def test_no_settings_file_works_without_the_sdd_models_skill(m, tmp_path):
+    skills = tmp_path / "skills"
+    for name in ("sdd-drive", "sdd-grill"):
+        shutil.copytree(REPO_ROOT / "home" / "skills" / name, skills / name, ignore=shutil.ignore_patterns("__pycache__"))
+    spec = importlib.util.spec_from_file_location("sdd_drive_copy", skills / "sdd-drive" / "scripts" / "sdd_drive.py")
+    copy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(copy)
+    root = project(tmp_path, SEQUENTIAL)
+    data = status(copy, root)
+    assert data["external"] == {"config": "absent", "models": [], "excluded": False, "excluded_by": None}
+    assert data["next"]["external"] == {"allowed": False, "reason": "no-settings"}
+    plain = drive(m, root, "brief", "--spec", SPEC, "--phase", "implement").text
+    assert only_attempt(run_phase(copy, root, SPEC, "implement"))["outcome"] == "succeeded"
+    assert calls(tmp_path)[0]["stdin"] == plain
+
+    settings(tmp_path, *ALL_MODELS)
+    for argv in (["status"], ["test", "--spec", SPEC]):
+        refused = drive(copy, root, *argv)
+        assert (refused.code, refused.json["reason"]) == (3, "models-dependency"), refused.describe()
+
+
+@pytest.mark.parametrize("state", ["invalid", "conflict", "unreadable"])
+def test_settings_that_cannot_be_used_stop_everything(m, tmp_path, monkeypatch, state):
+    root = project(tmp_path, SEQUENTIAL)
+    path = settings(tmp_path, *ALL_MODELS)
+    if state == "unreadable":
+        def broken(home):
+            raise PermissionError(13, "denied")
+
+        monkeypatch.setattr(m.load_models(), "load_config", broken)
+    else:
+        path.write_bytes(b'{"tool": "sdd-models", "schema": 1}\n' if state == "invalid" else b'{"tool": "other"}\n')
+    raw = path.read_bytes()
+    run = ["run", "--spec", SPEC, "--phase", "implement", "--model", "opus", "--reason", "Design work."]
+    for argv in (["status"], run, [*run, "--external"]):
+        refused = drive(m, root, *argv)
+        assert (refused.code, refused.json["reason"]) == (3, "models-invalid"), refused.describe()
+        assert f"({state})" in refused.err.decode("utf-8") or f'"{state}"' in refused.out.decode("utf-8")
+    assert calls(tmp_path) == [] and log(tmp_path) == []
+    assert path.read_bytes() == raw and not own_file(root, "state.json").exists()
+
+
+def test_settings_that_cannot_be_used_also_stop_the_test(m, tmp_path):
+    root = make_project(tmp_path, specs={SPEC: {"plan": True, "tasks": (2, 2)}})
+    settings(tmp_path, *ALL_MODELS).write_bytes(b"{")
+    refused = drive(m, root, "test", "--spec", SPEC)
+    assert (refused.code, refused.json["reason"]) == (3, "models-invalid"), refused.describe()
+
+
+def test_status_does_not_fail_when_nothing_would_start(m, tmp_path):
+    settings(tmp_path, *ALL_MODELS).write_bytes(b"{")
+    root = project(tmp_path, SEQUENTIAL)
+    driver = {"token": UUID2, "pid": 99999, "phase": "running", "attempt": 1, "waiting_until": None, "started_at": T0}
+    write_state(root, blank_state(attempts=[attempt_record(1, SPEC, "implement", None)], driver=driver))
+    data = status(m, root)
+    assert (data["next"]["action"], data["external"]["config"]) == ("finalize", "conflict")
+
+
+# ======================================================== T025 several tasks at the same time
+
+
+def many(count: int, first: int = 1) -> str:
+    return "# Tasks: alpha\n\n" + "".join(f"- [ ] T{n:03d} [P] Write src/t{n:03d}.txt\n"
+                                          for n in range(first, first + count))
+
+
+def batch_sizes(result: Result) -> list[tuple]:
+    return [(len(b["tasks"]), b["remaining_percent"], b["cap"]) for a in result.watched["attempts"] for b in a["batches"]]
+
+
+@pytest.mark.parametrize("fraction,expected", [
+    (0.8, [(6, 80, None)]), (0.79, [(5, 79, 5), (1, 100, None)]), (0.5, [(5, 50, 5), (1, 100, None)]),
+    (0.49, [(2, 49, 2), (4, 100, None)]), (0.3, [(2, 30, 2), (4, 100, None)]), (0.29, [(1, 29, 1), (5, 100, None)]),
+    (0, [(1, 0, 1), (5, 100, None)]),
+])
+def test_the_remaining_usage_limits_every_batch(m, tmp_path, monkeypatch, fraction, expected):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, usage=[fraction, 1], file_lists=lists(*range(1, 7)))
+    root = project(tmp_path, many(6))
+    result = external(m, root)
+    assert only_attempt(result)["outcome"] == "succeeded", result.describe()
+    assert batch_sizes(result) == expected
+    assert [name for _, name in run_names(tmp_path)].count("files") == 1
+    assert calls(tmp_path) == []  # the usage of Claude is not asked
+
+
+def test_the_usage_of_the_right_bucket_is_used(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/claude-c")
+    fake(monkeypatch, usage=[{"gemini-5h": 0.1, "3p-weekly": 0.01, "3p-5h": 0.6}], file_lists=lists(1, 2, 3))
+    result = external(m, project(tmp_path, PARALLEL))
+    assert batch_sizes(result) == [(3, 60, 5)], result.describe()
+
+
+@pytest.mark.parametrize("usage", [{"raw": "not json"}, {"raw": "", "exit": 1}, {"sleep": 30}],
+                         ids=["garbage", "exit", "timeout"])
+def test_usage_that_cannot_be_read_allows_two(m, tmp_path, monkeypatch, usage):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, usage=[usage], file_lists=lists(1, 2, 3))
+    if "sleep" in usage:
+        timing(monkeypatch, task_seconds=3)
+    result = external(m, project(tmp_path, PARALLEL))
+    assert batch_sizes(result) == [(2, None, 2), (1, None, 2)], result.describe()
+
+
+def test_copilot_is_always_limited_to_two(m, tmp_path, monkeypatch):
+    settings(tmp_path, "copilot/cop-a")
+    fake(monkeypatch, file_lists=lists(1, 2, 3))
+    result = external(m, project(tmp_path, PARALLEL))
+    assert batch_sizes(result) == [(2, None, 2), (1, None, 2)], result.describe()
+    assert not [event for event in log(tmp_path) if event["event"] == "usage"]
+
+
+@pytest.mark.parametrize("model,bucket,value,expected", [
+    ("gemini-a", "gemini-5h", 0.5, 50), ("claude-c", "3p-5h", 1, 100), ("gpt-x", "3p-5h", 0, 0),
+    ("gemini-a", "gemini-5h", 0.29, 29), ("gemini-a", "3p-5h", 0.5, None), ("gemini-a", "gemini-weekly", 0.5, None),
+    ("other-x", "gemini-5h", 0.5, None), ("gemini-a", "gemini-5h", 1.01, None), ("gemini-a", "gemini-5h", -0.1, None),
+    ("gemini-a", "gemini-5h", "0.5", None), ("gemini-a", "gemini-5h", True, None), ("gemini-a", "gemini-5h", None, None),
+])
+def test_remaining_from_usage(m, model, bucket, value, expected):
+    data = {"command": {"data": {"groups": [{"buckets": [{"id": bucket, "remaining_fraction": value}]}]}}}
+    assert m.remaining_from_usage(json.dumps(data).encode("utf-8"), model) == expected
+
+
+@pytest.mark.parametrize("raw", [b"", b"[]", b"{}", b'{"command": {"data": {"groups": [1]}}}', b"\xff",
+                                 b'{"command": {"data": {"groups": [{"buckets": [{"id": "gemini-5h"}]}]}}}'])
+def test_usage_in_another_form_is_unknown(m, raw):
+    assert m.remaining_from_usage(raw, "gemini-a") is None
+
+
+def spans(tmp_path: Path) -> dict[str, tuple[float, float]]:
+    events = log(tmp_path)
+    return {event["name"]: (event["time"], next(end["time"] for end in events if end["event"] == "end"
+                                                and end["name"] == event["name"]))
+            for event in events if event["event"] == "start"}
+
+
+def test_a_batch_works_at_the_same_time_and_is_committed_together(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, file_lists=lists(1, 2, 3), runs={"*": {"files": {}, "*": {"sleep": 2}}})
+    root = project(tmp_path, PARALLEL)
+    result = external(m, root)
+    attempt = only_attempt(result)
+    assert attempt["outcome"] == "succeeded", result.describe()
+    assert [batch["tasks"] for batch in attempt["batches"]] == [[task_row("T001"), task_row("T002"), task_row("T003")]]
+    times = [span for name, span in spans(tmp_path).items() if name != "files"]
+    assert max(start for start, _ in times) < min(end for _, end in times)
+    assert commits(root) == [f"chore({SPEC}): complete T001, T002, T003 with agy", "initial"]
+    briefs = {event["name"]: event["brief"] for event in starts(tmp_path)}
+    assert "src/t001.txt" in briefs["T001"] and "src/t002.txt" not in briefs["T001"]
+    assert "needs-files" in briefs["T001"]
+
+
+@pytest.mark.parametrize("second", [["src/t001.txt", "src/t002.txt"], ["src"], ["SRC/T001.txt", "src/t002.txt"]])
+def test_tasks_with_a_common_file_are_never_in_one_batch(m, tmp_path, monkeypatch, second):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, file_lists={**lists(1, 2, 3), "T002": second})
+    result = external(m, project(tmp_path, PARALLEL))
+    batches = [[task["id"] for task in batch["tasks"]] for batch in only_attempt(result)["batches"]]
+    assert sorted(sum(batches, [])) == ["T001", "T002", "T003"], result.describe()
+    assert not any({"T001", "T002"} <= set(batch) for batch in batches)
+
+
+@pytest.mark.parametrize("other,outcome,code", [
+    (None, "failed", "child-failed"), ("T003", "failed", "child-failed"),
+], ids=["one-failed", "failed-and-unavailable"])
+def test_one_failure_keeps_the_others_of_its_batch(m, tmp_path, monkeypatch, other, outcome, code):
+    settings(tmp_path, *ALL_MODELS)
+    runs = {"T001": {"sleep": 1}, "T002": {"report": FAILED_REPORT}}
+    if other:
+        runs[other] = CANNOT
+    fake(monkeypatch, file_lists=lists(1, 2, 3, 4), runs={"*": runs})
+    root = project(tmp_path, PARALLEL + "\n## Phase 2\n\n- [ ] T004 [P] Four\n")
+    result = external(m, root)
+    attempt = only_attempt(result)
+    assert (attempt["outcome"], attempt["detail"]["code"], attempt["failure"]["tasks"]) == (outcome, code, ["T002"]), \
+        result.describe()
+    done = ["T001"] if other else ["T001", "T003"]
+    assert [t["id"] for t in attempt["batches"][0]["tasks"] if t["result"] == "done"] == done
+    assert re.findall(r"\[X\] (T\d+)", tasks_bytes(root).decode("utf-8")) == done
+    undone = "T002, T003" if other else "T002"
+    assert commits(root) == [f"chore({SPEC}): unfinished work of {undone}",
+                             f"chore({SPEC}): complete {', '.join(done)} with agy", "initial"]
+    assert "T004" not in spans(tmp_path) and calls(tmp_path) == []
+
+
+def test_a_model_that_becomes_unavailable_inside_a_batch(m, tmp_path, monkeypatch):
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, file_lists=lists(1, 2, 3), runs={"gemini-a": {"T002": CANNOT}})
+    root = project(tmp_path, PARALLEL)
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", "exit-code"),
+                                   ("copilot", "cop-a", "succeeded", None)], result.describe()
+    # The finished tasks stay done and the files are not listed again.
+    assert run_names(tmp_path)[0] == ("gemini-a", "files")
+    assert [name for name in run_names(tmp_path) if name[0] == "cop-a"] == [("cop-a", "T002")]
+
+
+def test_files_outside_the_lists_are_a_failure(m, tmp_path, monkeypatch):
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, file_lists=lists(1, 2, 3),
+         runs={"*": {"T002": {"files": {"src/t002.txt": "x\n", "src/other.txt": "x\n"}}}})
+    root = project(tmp_path, PARALLEL)
+    attempt = only_attempt(external(m, root))
+    assert (attempt["outcome"], attempt["detail"]["code"]) == ("verify-failed", "unexpected-files")
+    assert attempt["detail"]["paths"] == ["src/other.txt"]
+    assert [task["result"] for task in attempt["batches"][0]["tasks"]] == ["done"] * 3
+    assert commits(root) == [f"chore({SPEC}): unfinished changes outside T001, T002, T003",
+                             f"chore({SPEC}): complete T001, T002, T003 with agy", "initial"]
+
+
+def test_a_task_that_needs_more_files_runs_alone_later(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    needs = {"files": {}, "report": {"result": "needs-files", "summary": "stopped", "reason": "src/shared.txt"}}
+    fake(monkeypatch, file_lists=lists(1, 2, 3), runs={"*": {"T001": [needs, {"files": {"src/shared.txt": "x\n"}}]}})
+    root = project(tmp_path, PARALLEL)
+    attempt = only_attempt(external(m, root))
+    assert attempt["outcome"] == "succeeded"
+    assert [[(t["id"], t["result"], t["code"]) for t in batch["tasks"]] for batch in attempt["batches"]] == [
+        [("T001", "interrupted", "needs-files"), ("T002", "done", None), ("T003", "done", None)],
+        [("T001", "done", None)]]
+
+
+@pytest.mark.parametrize("report", ["broken", {"tasks": []}, {"tasks": [{"id": "T001", "files": []}]},
+                                    {"tasks": [{"id": f"T00{n}", "files": ["../out.txt"]} for n in (1, 2, 3)]},
+                                    {"tasks": [{"id": f"T00{n}", "files": [f"specs/{SPEC}/tasks.md"]} for n in (1, 2, 3)]}])
+def test_tasks_whose_files_are_not_known_run_alone(m, tmp_path, monkeypatch, report):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, runs={"*": {"files": {"report": report}}})
+    result = external(m, project(tmp_path, PARALLEL))
+    assert batch_sizes(result) == [(1, 100, None)] * 3, result.describe()
+    assert [name for _, name in run_names(tmp_path)] == ["files", "T001", "T002", "T003"]
+
+
+def test_problems_while_the_files_are_listed(m, tmp_path, monkeypatch):
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, file_lists=lists(1, 2, 3), runs={"gemini-a": {"files": {"exit": 1}}})
+    result = external(m, project(tmp_path, PARALLEL))
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", "exit-code"),
+                                   ("copilot", "cop-a", "succeeded", None)], result.describe()
+    fake(monkeypatch, runs={"*": {"files": {"files": {"src/early.txt": "x\n"}}}})
+    second = project_again(tmp_path, PARALLEL)
+    attempt = only_attempt(external(m, second))
+    assert (attempt["outcome"], attempt["detail"]["code"]) == ("verify-failed", "unexpected-files")
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("- [ ] T001 One\n- [ ] T002 [P] Two\n", ["T001"]),
+    ("- [ ] T001 [P] One\n- [ ] T002 [P] Two\n- [ ] T003 Three\n- [ ] T004 [P] Four\n", ["T001", "T002"]),
+    ("- [ ] T001 [P] One\n- [x] T002 Two\n- [ ] T003 [P] Three\n", ["T001", "T003"]),
+    ("- [ ] T001 [P] One\n\n### Next\n\n- [ ] T002 [P] Two\n", ["T001"]),
+    ("- [ ] T001 [P] One\n- [ ] T002 [P] Two, after T001\n- [ ] T003 [P] Three\n", ["T001", "T003"]),
+    ("- [ ] T001 [P] One\n- [ ] T002 [P] Two\n  needs T001\n- [ ] T003 [P] Three\n", ["T001", "T003"]),
+    ("- [x] T001 One\n- [ ] T002 [P] Two, after T001\n- [ ] T003 [P] Three\n", ["T002", "T003"]),
+    ("- [ ] T001 [P] One, with T002\n- [ ] T002 [P] Two, with T001\n", ["T001"]),
+])
+def test_candidates_of_a_batch(m, text, expected):
+    assert [entry["id"] for entry in m.pick_tasks(m.open_entries(text))] == expected
+
+
+# ======================================================== T032 tools installed as a command file
+
+
+@pytest.mark.parametrize("tool,model", [("agy", "gemini-a"), ("copilot", "cop-a")])
+def test_tool_installed_as_a_wrapper(m, tmp_path, monkeypatch, tool, model):
+    """npm installs copilot as a .cmd file on Windows; the folder has a space like many user folders."""
+    folder = tmp_path / "my tools"
+    folder.mkdir()
+    spec = importlib.util.spec_from_file_location("fake_worker", FAKE_WORKER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("SDD_DRIVE_TOOLS", json.dumps({tool: [str(module.write_wrapper(folder, tool))]}))
+    settings(tmp_path, f"{tool}/{model}")
+    result = external(m, project(tmp_path, SEQUENTIAL))
+    assert models_used(result) == [(tool, model, "succeeded", None)], result.describe()

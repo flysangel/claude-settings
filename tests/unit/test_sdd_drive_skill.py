@@ -201,7 +201,8 @@ def test_stage_3_order_and_per_attempt_report():
 
 
 STAGE3_ROWS = [
-    ("phase: check", "converged"), ("outcome: failed",), ("outcome: verify-failed",),
+    ("phase: check", "converged"), ("outcome: failed",), ("outcome: verify-failed", "is `claude`"),
+    ("outcome: verify-failed", "is not `claude`"),
     ("outcome: gaps-found",), ("status: waiting",), ("status: running",), ("status: launch-failed",),
     ("not-waitable",), ("already-auto",), ("auto_resume: cancelled",), ("skipped-changed",),
     ("auto: true", "`succeeded`"), ("auto: true", "something else"), ("outcome: api-error",),
@@ -213,8 +214,8 @@ STAGE3_ROWS = [
 ]
 
 
-def test_stage_3_has_the_32_results():
-    assert len(rows("Stage 3:")) == 32
+def test_stage_3_has_the_33_results():
+    assert len(rows("Stage 3:")) == 33
     assert len([r for r in rows("Stage 3:") if r.split("|")[1].strip() == "`outcome: succeeded`"]) == 1
     for keys in STAGE3_ROWS:
         row("Stage 3:", *keys)
@@ -302,7 +303,7 @@ def test_stage_3_check_rows():
         assert word in gaps, word
     converged = row("Stage 3:", "phase: check", "converged")
     assert "done" in converged and "next spec" in converged
-    verify = row("Stage 3:", "outcome: verify-failed")
+    verify = row("Stage 3:", "outcome: verify-failed", "is `claude`")
     for code in ("check-no-tasks", "check-rewrote-tasks", "check-touched-files"):
         assert code in verify, code
 
@@ -334,7 +335,7 @@ def test_stage_3_failure_rows():
                  "failure.reason", "failure count", "requirements", "spec or the constitution", "blocked-task",
                  "task IDs", "uncommitted changes", "retries this phase"):
         assert word in failed, word
-    verify = row("Stage 3:", "outcome: verify-failed")
+    verify = row("Stage 3:", "outcome: verify-failed", "is `claude`")
     for code in ("plan-missing", "tasks-missing", "tasks-unfinished", "tasks-removed", "protected-changed", "pushed",
                  "uncommitted"):
         assert f"`{code}`" in verify, code
