@@ -131,8 +131,9 @@ def test_rule_8_does_not_use_the_strongest_model_for_everything():
 
 
 STAGE1_ROWS = [
-    (("dependency",), True), (("speckit-missing",), True), (("speckit-incomplete",), True), (("no-specs",), True),
+    (("`reason: dependency`",), True), (("speckit-missing",), True), (("speckit-incomplete",), True), (("no-specs",), True),
     (("claude-missing",), True), (("conflict",), True), (("state-unreadable",), True),
+    (("models-invalid",), True), (("models-dependency",), True),
     (("running: true", "`running` or `resuming`"), False), (("running: true", "driver.phase: waiting"), False),
     (("only a launch",), False), (("last_attempt.auto",), False), (("next.action: finalize",), False),
     (("dirty",), True), (("next.action: none",), True), (("git: false",), False),
@@ -140,8 +141,8 @@ STAGE1_ROWS = [
 ]
 
 
-def test_stage_1_covers_the_16_results():
-    assert len(rows("Stage 1")) == 16
+def test_stage_1_covers_the_18_results():
+    assert len(rows("Stage 1")) == 18
     for keys, stops in STAGE1_ROWS:
         line = row("Stage 1", *keys)
         if stops:
@@ -208,11 +209,12 @@ STAGE3_ROWS = [
     ("reason: secret",), ("reason: running",), ("pending-finalize", "not-next"), ("reason: dirty",),
     ("branch-diverged",), ("speckit-missing", "state-unreadable"), ("os-error",), ("printed no JSON",),
     ("stopped by a usage limit",), ("disappeared",),
+    ("outcome: unavailable", "followed"), ("detail.code: models-invalid",), ("external-not-allowed",),
 ]
 
 
-def test_stage_3_has_the_29_results():
-    assert len(rows("Stage 3:")) == 29
+def test_stage_3_has_the_32_results():
+    assert len(rows("Stage 3:")) == 32
     assert len([r for r in rows("Stage 3:") if r.split("|")[1].strip() == "`outcome: succeeded`"]) == 1
     for keys in STAGE3_ROWS:
         row("Stage 3:", *keys)

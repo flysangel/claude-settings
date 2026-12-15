@@ -61,7 +61,7 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 - [X] T012 [US2] 在 `SD` 實作換手（D12、data-model.md「換手」）：`unavailable` 判定（`tool-missing`、`list-failed`、`unknown-model`、`no-start`、`exit-code`、`limit-text`、`no-work`、`not-allowed`）、同一 driver 內換下一個模型、最後以 `launch.fallback_model` 的 Claude 接手、換手理由由腳本產生、`models-invalid` 時停止、`watch` 往回包含 `handover`、driver 消失時 `finalize` 記為 `interrupted` 且下一步為 `run`（D15）
 - [X] T013 [US2] 在 `SD` 實作給 Claude 的工作說明附加段（接手／修復，contracts/skill.md），沒有其他模型嘗試時內容與 009 完全相同
 - [X] T014 [US2] 在 `tests/unit/test_sdd_drive_external.py` 新增換手測試：D7 每一列、做到一半換手、已勾選任務不重做、失敗次數不變、全都不能用由 Claude 接手、執行途中設定檔變無效、停住的工具被終止
-- [ ] T015 [US2] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3：`unavailable` 回報、`models-invalid` 與 `models-dependency` 處理、其他工具 `interrupted` 說明
+- [X] T015 [US2] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3：`unavailable` 回報、`models-invalid` 與 `models-dependency` 處理、其他工具 `interrupted` 說明
 
 ---
 
