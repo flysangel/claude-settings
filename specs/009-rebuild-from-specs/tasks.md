@@ -203,3 +203,13 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 - [x] T048 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 讓 `show` 與 `save` 對新增 `evidence` 的檢查使用和 `files` 相同的可讀集合：目前範圍 `too_large` 時只接受正規文件，其餘回報 `not-readable`／`invalid`；確認尚未存檔的 `--scope` 縮小範圍後仍有可行的讀取步驟，並加入測試 per FR-010、contracts/cli.md show (partial)
 - [x] T049 在 `home/skills/sdd-rebuild/SKILL.md` 階段 3 明寫：已有正規 spec 的功能以 spec 為準，只從其他內容導出沒有 spec 的功能，spec 與程式碼矛盾時以 `contradiction` 列出兩邊由維護者決定，並以 `origin` 標明來源；在 `tests/unit/test_sdd_rebuild_skill.py` 加入對應的內容檢查 per FR-005、US2/AC4 (partial)
 - [x] T050 修正 `home/skills/sdd-rebuild/README.md`「機密與舊專案」一節：不開啟的是依檔名判定的機密檔案，不是「含疑似機密的檔案」；後者仍可讀，只遮蔽疑似機密的行 per FR-009、FR-027 (partial)
+
+---
+
+## Phase 9: Convergence
+
+- [ ] T051 在 `home/skills/sdd-rebuild/SKILL.md` 階段 8 明寫每個功能交給 `speckit-specify` 的內容是 data-model.md 規定的全部來源：`from` 各項正規文件的 `show` 內容、狀態不是 `dropped` 的導出需求、`changes`、納入此功能的疑點 `result`（導出的功能沒有文件可 `show`）；目前只寫「print the sources with `show`」並以該內容產生，會漏掉修改與導出的需求。階段 7 的原則與治理規則同樣補上導出需求與疑點 `result`，並在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-004、US3/AC4、data-model.md Target 的項目 (partial)
+- [ ] T052 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 拒絕在 `phase` 由 `deciding` 變為 `confirmed`（或第一次存檔就是 `confirmed`）的那次 `save` 夾帶 `from` 為 `[]` 的 `target.governance` 項目，只有先前已是 `confirmed` 時才可新增，並在 `tests/unit/test_sdd_rebuild.py` 加入測試；目前這樣的存檔會成功，沒有來源且未出現在摘要的規則因此被當成已確認 per FR-012、FR-013、data-model.md 狀態轉換 (contradicts)
+- [ ] T053 在 `home/skills/sdd-rebuild/SKILL.md` 階段 2、3 與 `too-large` 的處理說明中明寫：維護者選定的範圍必須以 `scope: {derive: true, paths: [...]}` 用 `save` 存檔後，`show` 與 `evidence` 檢查才會採用；目前只說以 `files --scope` 縮小範圍，但 `show` 只看已存的 `scope`，照做仍會得到 `too-large`。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-010、T048 (partial)
+- [ ] T054 在 `home/skills/sdd-rebuild/SKILL.md` 階段 3 明寫：讀正規文件時，文件中標為待確認（或 NEEDS CLARIFICATION）的每個項目都要列為 `unconfirmed` 疑點，即使選擇全部保留也逐項請維護者決定；目前只列出 `unconfirmed` 這個值，沒有說明它的用途。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-021、spec Edge Cases、data-model.md Doubt (partial)
+- [ ] T055 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 讓 `check` 判定為正規文件的每份 spec 都在 `files` 與 `show` 的可讀集合中，不受 gitignore 與資料夾名稱排除（例如 `specs/build/spec.md`、被忽略的 `specs/`）影響；目前只有 constitution 有此處理，這些 spec 不會列在 `files`，取得快照前 `show` 回報 `not-readable`。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試 per FR-004、contracts/cli.md files、data-model.md OldProject (partial)
