@@ -11,15 +11,17 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from conftest import REPO_ROOT, git_run, tree_snapshot, write_tree
 from test_sdd_drive import (  # noqa: F401  (drive_env and drive_module are fixtures)
-    FAIL_CMD, OWN_GITIGNORE, PASS_CMD, T0, T1, UUID1, Result, calls, drive, drive_env, drive_module, make_project,
-    read_state, run_phase, state_file, status,
+    FAIL_CMD, OWN_GITIGNORE, PASS_CMD, T0, T1, TIMING, UUID1, UUID2, Result, blank_state, calls, drive, drive_env,
+    drive_module, make_project, read_state, run_phase, scenarios, state_file, status, window_event, write_state,
 )
+from test_sdd_drive import attempt as attempt_record
 
 FAKE_WORKER = REPO_ROOT / "tests" / "unit" / "fixtures" / "sdd_drive" / "fake_worker.py"
 SPEC = "001-alpha"
@@ -447,3 +449,254 @@ def test_schema_1_records_are_read_and_upgraded_by_the_next_write(m, tmp_path):
     old_batch = old_batches["batches"][0]
     assert batches["batches"] == [{**old_batch, "tasks": [{**old_batch["tasks"][0], "code": None}]}]
     assert [run["attempt"] for run in batches["runs"]] == [1, 2]
+
+
+# ======================================================== T014 a model that cannot be used is replaced
+
+ALL_MODELS = ("agy/gemini-a", "copilot/cop-a")
+CANNOT = {"report": None, "files": {}, "exit": 1}
+
+
+def timing(monkeypatch, **changes) -> None:
+    monkeypatch.setenv("SDD_DRIVE_TEST_TIMING", json.dumps({**TIMING, **changes}))
+
+
+def models_used(result: Result) -> list[tuple]:
+    return [(a["tool"], a["model"], a["outcome"], (a["detail"] or {}).get("code")) for a in result.watched["attempts"]]
+
+
+def run_names(tmp_path: Path) -> list[tuple]:
+    """(model, task) of every process of another tool that was started for a task or a listing."""
+    return [(event["model"], event["name"]) for event in starts(tmp_path)]
+
+
+@pytest.mark.parametrize("scenario,code", [
+    ({"report": None, "exit": 1}, "exit-code"),
+    ({"report": None, "files": {}, "output": "You have hit your limit. Try again later."}, "limit-text"),
+    ({"report": None, "output": "Not logged in."}, "limit-text"),
+    ({"report": None, "files": {}}, "no-work"),
+    ({"report": "broken", "files": {}}, "no-work"),
+])
+def test_unavailable_model_is_replaced_by_the_next_one(m, tmp_path, monkeypatch, scenario, code):
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, runs={"gemini-a": {"*": scenario}})
+    root = project(tmp_path, SEQUENTIAL)
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", code), ("copilot", "cop-a", "succeeded", None)], \
+        result.describe()
+    first, second = result.json["attempts"]
+    assert (first["counts_as_failure"], first["handover"], first["reason"]) == (False, False, "Mechanical work.")
+    assert first["batches"][0]["tasks"] == [task_row("T001", "interrupted", code)]
+    assert second["handover"] is True
+    assert "agy gemini-a" in second["reason"] and code in second["reason"]
+    assert result.json["failures"] == {}
+    assert run_names(tmp_path) == [("gemini-a", "T001"), ("cop-a", "T001"), ("cop-a", "T002")]
+    assert calls(tmp_path) == []
+    assert git_run(root, "status", "--porcelain").split() == ["??", ".specify/feature.json"]
+    # A later watch shows the same attempts: it goes back over the handover.
+    assert [a["tool"] for a in drive(m, root, "watch").watched["attempts"]] == ["agy", "copilot"]
+
+
+@pytest.mark.parametrize("case,code", [
+    ("tool-missing", "tool-missing"), ("list-fail", "list-failed"), ("list-garbage", "list-failed"),
+    ("list-hang", "list-failed"), ("other-models", "unknown-model"),
+])
+def test_tool_problem_is_found_without_starting_the_model(m, tmp_path, monkeypatch, case, code):
+    settings(tmp_path, *ALL_MODELS)
+    root = project(tmp_path, SEQUENTIAL)
+    if case == "tool-missing":
+        monkeypatch.setenv("SDD_DRIVE_TOOLS", tools_json("copilot"))
+    elif case == "other-models":
+        fake(monkeypatch, models={"agy": ["gemini-z"]})
+    else:
+        fake(monkeypatch, list={"agy": case.removeprefix("list-")})
+        timing(monkeypatch, task_seconds=3)
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", code), ("copilot", "cop-a", "succeeded", None)], \
+        result.describe()
+    assert {model for model, _ in run_names(tmp_path)} == {"cop-a"}
+
+
+def test_copilot_without_a_model_list_is_tried_and_a_tool_that_cannot_start_is_replaced(m, tmp_path, monkeypatch):
+    settings(tmp_path, "copilot/cop-a")
+    monkeypatch.setenv("SDD_DRIVE_TOOLS", json.dumps({"copilot": [str(tmp_path / "not-there")]}))
+    root = project(tmp_path, SEQUENTIAL)
+    result = external(m, root)
+    assert models_used(result) == [("copilot", "cop-a", "unavailable", "launch"), ("claude", "sonnet", "succeeded", None)]
+    monkeypatch.setenv("SDD_DRIVE_TOOLS", tools_json("copilot"))
+    fake(monkeypatch, list={"copilot": "garbage"})
+    second = project_again(tmp_path, SEQUENTIAL)
+    assert models_used(external(m, second)) == [("copilot", "cop-a", "succeeded", None)]
+
+
+def project_again(tmp_path: Path, tasks: str) -> Path:
+    return make_project(tmp_path, name="second", specs={SPEC: {"plan": True, "tasks": tasks}})
+
+
+def test_claude_takes_over_when_no_model_can_be_used(m, tmp_path, monkeypatch):
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, runs={"*": {"*": CANNOT}})
+    root = project(tmp_path, SEQUENTIAL)
+    result = external(m, root, model="haiku")
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", "exit-code"),
+                                   ("copilot", "cop-a", "unavailable", "exit-code"),
+                                   ("claude", "haiku", "succeeded", None)], result.describe()
+    last = result.json["attempts"][-1]
+    assert last["handover"] is True and last["session_id"] and "Claude takes over" in last["reason"]
+    assert result.json["failures"] == {} and result.json["state_after"]["next_phase"] == "test"
+    (call,) = calls(tmp_path)
+    assert "## Taking over" in call["stdin"] and "## Resuming" not in call["stdin"] and "## Repairing" not in call["stdin"]
+    assert call["env"]["SDD_DRIVE_SCRIPT"]
+
+
+def test_handover_halfway_does_not_redo_finished_tasks(m, tmp_path, monkeypatch):
+    settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, runs={"gemini-a": {"T002": {"report": None, "exit": 1, "files": {"src/half.txt": "half\n"}}},
+                            "cop-a": {"*": CANNOT}})
+    root = project(tmp_path, SEQUENTIAL)
+    result = external(m, root)
+    assert [a["tool"] for a in result.watched["attempts"]] == ["agy", "copilot", "claude"], result.describe()
+    assert run_names(tmp_path) == [("gemini-a", "T001"), ("gemini-a", "T002"), ("cop-a", "T002")]
+    assert commits(root)[1:] == [f"chore({SPEC}): unfinished work of T002", f"chore({SPEC}): complete T001 with agy",
+                                 "initial"]
+    assert git_run(root, "show", "--name-only", "--format=", "HEAD~1").split() == ["src/half.txt"]
+    assert result.json["failures"] == {}
+    # The fake claude writes src/<task>.txt for each task it does: T001 is still the work of the first model.
+    assert (root / "src" / "t001.txt").read_bytes() == b"work of gemini-a for T001\n"
+
+
+def test_tool_that_never_starts_to_work_is_ended(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    timing(monkeypatch, start_seconds=1)
+    fake(monkeypatch, runs={"*": {"*": {"started": False, "files": {}, "hang": True}}})
+    root = project(tmp_path, SEQUENTIAL)
+    began = time.monotonic()
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", "no-start"), ("claude", "sonnet", "succeeded", None)]
+    assert time.monotonic() - began < 25
+    time.sleep(4)
+    assert not (tmp_path / "worker-child").exists()  # the processes it started are gone too
+
+
+@pytest.mark.parametrize("sign", [{"started": True, "files": {}}, {"started": False}], ids=["started", "files"])
+def test_slow_tool_that_shows_work_is_not_ended(m, tmp_path, monkeypatch, sign):
+    settings(tmp_path, "agy/gemini-a")
+    timing(monkeypatch, start_seconds=0.5)
+    slow = [sys.executable, "-c", "import time; time.sleep(2)"]
+    fake(monkeypatch, runs={"*": {"*": {**sign, "git": [["-c", "alias.wait=!" + json.dumps(slow[0]) + " -c "
+                                                        + json.dumps(slow[2]), "wait"]]}}})
+    root = project(tmp_path, "# Tasks: alpha\n\n- [ ] T001 One\n")
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "succeeded", None)], result.describe()
+
+
+def test_usage_limit_of_claude_after_the_handover_resumes_as_before(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    fake(monkeypatch, runs={"*": {"*": CANNOT}})
+    scenarios(monkeypatch, {"do": [], "events": [window_event(time.time() + 1)], "report": None,
+                            "result": {"is_error": True, "api_error_status": 429, "result": "usage limit"}}, {})
+    root = project(tmp_path, SEQUENTIAL)
+    external(m, root)
+    data = drive(m, root, "watch").watched
+    while data["status"] != "finished":
+        data = drive(m, root, "watch").watched
+    assert [(a["tool"], a["outcome"], a["handover"], a["auto"]) for a in data["attempts"]] == [
+        ("agy", "unavailable", False, False), ("claude", "usage-limit", True, False), ("claude", "succeeded", False, True)]
+
+
+@pytest.mark.parametrize("content", [b"{broken", b'{"tool": "sdd-models", "schema": 99}'])
+def test_settings_that_become_invalid_stop_the_run(m, tmp_path, monkeypatch, content):
+    path = settings(tmp_path, *ALL_MODELS)
+    fake(monkeypatch, runs={"*": {"T001": {"files": {"src/t001.txt": "x\n", str(path): content.decode()}}}})
+    root = project(tmp_path, SEQUENTIAL)
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "unavailable", "models-invalid")], result.describe()
+    assert run_names(tmp_path) == [("gemini-a", "T001")] and calls(tmp_path) == []
+    assert result.json["failures"] == {} and result.json["state_after"]["tasks_open"] == 1
+    assert commits(root)[0] == f"chore({SPEC}): complete T001 with agy"
+    refused = drive(m, root, "status")
+    assert (refused.code, refused.json["reason"]) == (3, "models-invalid")
+
+
+# ======================================================== T014 the driver disappeared
+
+
+def interrupted_run(m, root: Path, **files) -> None:
+    """The records and files a driver of another tool leaves when it is killed."""
+    git_run(root, "switch", "--quiet", "-c", SPEC)
+    driver = {"token": UUID2, "pid": 99999, "phase": "running", "attempt": 1, "waiting_until": None, "started_at": T0}
+    open_attempt = attempt_record(1, SPEC, "implement", None, tool="agy", model="gemini-a", session_id=None,
+                                  model_used=[])
+    write_state(root, blank_state(attempts=[open_attempt], driver=driver))
+    write_tree(root, {".specify/sdd-drive/worker/T001/brief.md": "old", **files})
+    data = drive(m, root, "finalize")
+    assert data.code == 0, data.describe()
+    assert (data.json["tool"], data.json["outcome"]) == ("agy", "interrupted")
+
+
+def test_interrupted_run_of_another_tool_is_run_again_not_resumed(m, tmp_path):
+    settings(tmp_path, "agy/gemini-a")
+    root = project(tmp_path, SEQUENTIAL)
+    interrupted_run(m, root, **{"src/half.txt": "half\n"})
+    data = status(m, root)
+    assert (data["next"]["action"], data["next"]["session_id"], data["leftovers"]) == ("run", None, True)
+    assert data["next"]["external"] == {"allowed": True, "reason": None} and data["next"]["failures"] == {}
+    result = external(m, root)
+    assert models_used(result) == [("agy", "gemini-a", "succeeded", None)], result.describe()
+    assert commits(root)[2:] == [f"chore({SPEC}): unfinished work of an interrupted run", "initial"]
+    assert (root / "src" / "half.txt").read_bytes() == b"half\n"
+
+
+def test_changed_leftovers_are_dirty(m, tmp_path):
+    settings(tmp_path, "agy/gemini-a")
+    root = project(tmp_path, SEQUENTIAL)
+    interrupted_run(m, root, **{"src/half.txt": "half\n"})
+    write_tree(root, {"src/mine.txt": "mine\n"})
+    assert status(m, root)["leftovers"] is False
+    assert external(m, root).json["reason"] == "dirty"
+
+
+def test_leftovers_checked_off_by_nobody_are_done_again_and_protected_ones_stop(m, tmp_path):
+    settings(tmp_path, "agy/gemini-a")
+    root = project(tmp_path, SEQUENTIAL)
+    interrupted_run(m, root, **{f"specs/{SPEC}/tasks.md": SEQUENTIAL.replace("- [ ]", "- [x]", 1)})
+    assert models_used(external(m, root)) == [("agy", "gemini-a", "succeeded", None)]
+    assert ("gemini-a", "T001") in run_names(tmp_path)
+
+    second = project_again(tmp_path, SEQUENTIAL)
+    interrupted_run(m, second, **{f"specs/{SPEC}/spec.md": "changed\n"})
+    result = external(m, second)
+    assert models_used(result) == [("agy", "gemini-a", "verify-failed", "protected-changed")]
+    assert commits(second) == ["initial"]
+
+
+def test_claude_may_also_continue_after_an_interrupted_tool(m, tmp_path):
+    settings(tmp_path, "agy/gemini-a")
+    root = project(tmp_path, SEQUENTIAL)
+    interrupted_run(m, root, **{"src/half.txt": "half\n"})
+    assert "## Taking over" in drive(m, root, "brief", "--spec", SPEC, "--phase", "implement").text
+    result = run_phase(m, root, SPEC, "implement")
+    assert models_used(result) == [("claude", "sonnet", "succeeded", None)], result.describe()
+    assert "## Taking over" in calls(tmp_path)[0]["stdin"]
+
+
+def test_batch_commands_are_refused_while_another_tool_works(m, tmp_path, monkeypatch):
+    settings(tmp_path, "agy/gemini-a")
+    answer = tmp_path / "answer.json"
+    code = (f"import subprocess, sys; r = subprocess.run([sys.executable, {str(m.__file__)!r}, 'batch-end'], "
+            f"capture_output=True); open({str(answer)!r}, 'wb').write(r.stdout)")
+    script = tmp_path / "ask.py"
+    script.write_bytes(code.encode("utf-8"))
+    alias = f"alias.ask=!{json.dumps(Path(sys.executable).as_posix())} {json.dumps(script.as_posix())}"
+    fake(monkeypatch, runs={"*": {"T001": {"git": [["-c", alias, "ask"]]}}})
+    root = project(tmp_path, SEQUENTIAL)
+    external(m, root)
+    assert json.loads(answer.read_bytes())["reason"] == "not-implementing"
+
+
+def test_work_description_for_claude_is_unchanged_without_other_tools(m, tmp_path):
+    root = project(tmp_path, SEQUENTIAL)
+    plain = drive(m, root, "brief", "--spec", SPEC, "--phase", "implement").text
+    assert "Taking over" not in plain and "Repairing" not in plain
+    run_phase(m, root, SPEC, "implement")
+    assert calls(tmp_path)[0]["stdin"] == plain

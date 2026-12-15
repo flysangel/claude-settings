@@ -2130,6 +2130,22 @@ This continues an earlier session of this phase. First check the current state o
 the part that is not finished; do not redo what is already done.
 """
 
+BRIEF_TAKEOVER = """\
+## Taking over
+
+A model of another tool worked on this phase before and could not go on. It was not a failure of the work. First check
+the current state of the files and the commits whose message says the work is unfinished, then continue from there. Do
+not redo the tasks that are checked off.
+"""
+
+BRIEF_REPAIR = """\
+## Repairing
+
+A model of another tool did this phase before, and {problem}. First make sure that the tasks checked off are really
+done, and look at the commits whose message says the work is unfinished. Correct what is wrong, finish the remaining
+tasks, and make the test command pass. This also applies when every task is already checked off.
+"""
+
 BRIEF_END = """\
 ## Secrets
 
@@ -2142,7 +2158,33 @@ made), and "failure" ({{"kind", "step", "reason"}}) when the status is failed.{c
 """
 
 
-def brief_text(root: Path, spec: str, phase: str, resume: bool = False) -> str:
+def after_other_tool(state: dict, spec: str, before_id: int | None = None) -> str | None:
+    """The section for a Claude implement that follows the work of another tool, or None.
+
+    before_id: only the attempts before this one count. Claude's own unfinished attempts are skipped, because a fresh
+    session must learn the same.
+    """
+    for attempt in reversed(state["attempts"]):
+        if attempt["spec"] != spec or attempt["phase"] != "implement" or (
+                before_id is not None and attempt["id"] >= before_id):
+            continue
+        outcome = attempt["outcome"]
+        if attempt["tool"] == "claude":
+            if outcome in ("succeeded", "failed", "verify-failed"):
+                return None
+            continue
+        if outcome in ("failed", "verify-failed"):
+            return BRIEF_REPAIR.format(problem=f"the script judged it as failed ({attempt['detail']['code']})")
+        if outcome == "succeeded":
+            tests = [t for t in state["tests"] if t["spec"] == spec and t["at"] >= attempt["ended_at"]]
+            if tests and tests[-1]["exit_code"] != 0:
+                return BRIEF_REPAIR.format(problem="the test command did not pass afterwards")
+            return None
+        return BRIEF_TAKEOVER
+    return None
+
+
+def brief_text(root: Path, spec: str, phase: str, resume: bool = False, extra: str | None = None) -> str:
     git = is_git(root)
     command, _ = test_command(root, spec)
     values = {
@@ -2161,6 +2203,8 @@ def brief_text(root: Path, spec: str, phase: str, resume: bool = False) -> str:
         parts.append((BRIEF_GIT[phase] or BRIEF_GIT_DEFAULT).format(**values))
     if resume:
         parts.append(BRIEF_RESUME)
+    if extra:
+        parts.append(extra)
     check_report = (' Also report "convergence": "converged" when nothing was found, or "tasks-appended" when tasks'
                     " were appended." if phase == "check" else "")
     parts.append(BRIEF_END.format(check_report=check_report))
@@ -2310,7 +2354,13 @@ def command_brief(io: Io, options: dict) -> int:
     spec = options["--spec"]
     if spec not in spec_dirs(io.root):
         raise Usage
-    return io.text(brief_text(io.root, spec, options["--phase"]))
+    extra = None
+    if options["--phase"] == "implement":
+        try:
+            extra = after_other_tool(load_state(io.root) or empty_state([]), spec)
+        except Unreadable:
+            pass  # printing the description never needed the records
+    return io.text(brief_text(io.root, spec, options["--phase"], extra=extra))
 
 
 # --------------------------------------------------------------------- run
@@ -3571,8 +3621,10 @@ def run_child(root: Path, attempt_id: int) -> None:
         "tree": tree_hashes(root, git) if phase == "check" else None,
     }
     earlier = [a for a in state["attempts"] if a["spec"] == spec and a["phase"] == phase and a["id"] < attempt_id]
-    continuing = attempt["resume"] or bool(earlier and earlier[-1]["outcome"] in RESUMABLE)  # --resume or --fresh
-    prompt = brief_text(root, spec, phase, resume=continuing)
+    continuing = attempt["resume"] or bool(earlier and earlier[-1]["outcome"] in RESUMABLE
+                                           and earlier[-1]["tool"] == "claude")  # --resume or --fresh
+    extra = after_other_tool(state, spec, attempt_id) if phase == "implement" else None
+    prompt = brief_text(root, spec, phase, resume=continuing, extra=extra)
     command = claude_command() or ["claude"]
     if phase == "implement":
         begin_batch_run(root, attempt)
