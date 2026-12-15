@@ -555,6 +555,22 @@ def test_target_items_without_a_source_are_rejected_before_confirming(sdd_rebuil
         assert result.out["path"].endswith(".from")
 
 
+@pytest.mark.parametrize("saved_before", [True, False])
+def test_governance_without_a_source_is_rejected_in_the_confirming_save(sdd_rebuild, pair, saved_before):
+    old, new = pair
+    names = ["001-alpha", "002-beta", "003-gamma"]
+    progress = start(sdd_rebuild, old, new) if saved_before else keep_all_progress(old, names)
+    sneaked = confirmed(progress)
+    sneaked["target"]["governance"].append({"id": "extra", "title": "Extra", "from": [], "changes": []})
+    before = tree_snapshot(new, ())
+    result = save(sdd_rebuild, new, sneaked)
+    assert result.code == 1 and result.out["reason"] == "invalid"
+    assert result.out["path"] == "target.governance[0].from"
+    assert tree_snapshot(new, ()) == before
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    assert save(sdd_rebuild, new, sneaked).code == 0
+
+
 # ------------------------------------------------------ claim and the rest
 
 

@@ -77,8 +77,10 @@ Handle these `reason`s instead of stopping; any other one falls under rule 11.
   were confirmed; do not retry, tell the maintainer the field cannot change. `source`: the old project cannot be
   reached; ask the maintainer to restore it, then retry. `conflict` and `os-error`: report and stop.
 - `preview` `invalid`: fix each entry of `errors` by its `check`, save, preview again.
-- `files` or `show` `not-readable` or `usage`: say which path and the category (`too-large` means narrow the scope
-  with `files --scope`), then pick another file or leave it out.
+- `files` or `show` `not-readable` or `usage`: say which path and the category, then pick another file or leave it
+  out. `too-large` means the scope in use is too big: have the maintainer narrow it, try it with `files --scope`, then
+  `save` it as `scope: {derive: true, paths: [...]}` and repeat the `show`; `files --scope` alone changes nothing for
+  `show` or for the `evidence` check of `save`, which use only the saved `scope`.
 - `claim` `not-next`: run `check` and follow `next`. `none`: no new folder was made, so run `speckit-specify` again.
   `ambiguous`: ask which candidate is the one just created, then `claim --dir`. `mismatch` and `secret`: report and stop.
 - `verify` or `focus` `mismatch-documents`: report the `failures` and stop.
@@ -98,19 +100,27 @@ path), `old-missing` / `old-not-folder` / `old-empty` (say so, stop), `same-proj
 
 ## Stage 2 — Decide the sources
 
-Present `old.documents` (the documents that count as the old project's own) and `old.irregular` (files at those
-places that are templates, blank or unreadable, with the reason). Ask the maintainer to confirm which are the
-documents and whether to derive more from other content. Deriving needs a manageable read scope: when
-`old.inventory.too_large` is true, ask for narrower paths (`files --scope`); using only the documents needs none.
+Present `old.documents` (the documents that count as the old project's own) and `old.irregular` (files at those places
+that are templates, blank or unreadable, with the reason). Ask the maintainer to confirm which are the documents and
+whether to derive more from other content. Deriving needs a manageable read scope: when `old.inventory.too_large` is
+true, ask for narrower paths and try them with `files --scope` until `too_large` is false; using only the documents
+needs none. The chosen paths take effect only once they are saved as `scope: {derive: true, paths: [...]}` (Stage 3).
 
 ## Stage 3 — Read
 
 First `save` the progress (phase `deciding`, stage `reading`) so the script takes the snapshot of the documents.
-Read each document with `show`. To derive, read documents, settings, tests and code structure, one file at a time
-from `files`, and propose candidate items. Write requirements only as current behaviour, each with evidence (file
-paths). A feature that has a canonical spec is taken from that spec; derive only the features that have none. When a
-spec and the code contradict, list a `contradiction` doubt with both sides for the maintainer to decide, and mark where
-each item comes from with `origin`. Anything doubtful is a `pending` requirement or a separate doubt (`bug`, `contradiction`, `improvement`,
+When deriving, include the scope the maintainer chose as `scope: {derive: true, paths: [...]}` in that save: `show` and
+the `evidence` check use only the saved `scope`. Save again whenever the scope changes, before reading further.
+
+Read each document with `show`. Every item a document marks as unconfirmed (`NEEDS CLARIFICATION`, or the same in its
+own language) becomes its own `unconfirmed` doubt, with the document as `evidence`; the maintainer decides each one in
+Stage 5 even when everything is kept, and none is taken as fact.
+
+To derive, read documents, settings, tests and code structure, one file at a time from `files`, and propose candidate
+items. Write requirements only as current behaviour, each with evidence (file paths). A feature that has a canonical
+spec is taken from that spec; derive only the features that have none. When a spec and the code contradict, list a
+`contradiction` doubt with both sides for the maintainer to decide, and mark where each item comes from with `origin`.
+Anything doubtful is a `pending` requirement or a separate doubt (`bug`, `contradiction`, `improvement`,
 `unconfirmed`). When there is nothing to propose, say so and stop.
 
 ## Stage 4 — What the new project already has
@@ -135,21 +145,31 @@ maintainer confirms, `save` with phase `confirmed`; the script then freezes the 
 
 ## Stage 7 — Constitution
 
-Give `speckit-constitution` only the confirmed principles and governance rules (the text comes from `show` of the
-old constitution plus the decided changes). Afterwards compare both ways: every confirmed rule is present, and any
-extra rule is removed or first asked about; a rule kept with the maintainer's consent is added to `target.governance`
-with `from: []`. Record `generation.constitution` as `written`, then `reviewed`; when the action is `keep` or `none`
-it is `not-needed`.
+Give `speckit-constitution` only the confirmed principles and governance rules. The content of each `target` entry is
+all of: the passage of each `from` item in the old constitution (from `show`; a derived item has none), the `derived`
+requirements of those items whose `status` is not `dropped`, the entry's `changes`, and the `result` of every doubt
+whose `target` is this entry. Where a change or a `result` differs from the old text, it replaces that text. Afterwards
+compare both ways: every confirmed rule is present, and any extra rule is removed or first asked about; a rule kept
+with the maintainer's consent is added to `target.governance` with `from: []`. Record `generation.constitution` as
+`written`, then `reviewed`; when the action is `keep` or `none` it is `not-needed`.
 
 ## Stage 8 — Specs
 
-In order, one spec at a time: print the sources with `show`, call `speckit-specify` with that content (no number is
-specified; references to an old spec number are replaced by the new spec or the feature name; technical details of the
-old spec are not added), run `claim <feature id>`, compare both ways with the confirmed content, then save
-`reviewed`. Generated specs are written in the decided language (Traditional Chinese by default, normative words in
-English; follow the language of existing documents in the new project). No file path or code of the old project goes
-into a spec. When generation fails, list what was and was not generated, do not write anything by hand, and say that
-running `/sdd-rebuild` again continues.
+In order, one spec at a time, skipping features with an `existing_spec`. First gather the whole confirmed content of
+the feature, which is all of:
+
+- the text of the document of each `from` item, printed with `show` (a derived feature has no document to show);
+- the `derived` requirements of those items whose `status` is not `dropped`, without their `evidence`;
+- the feature's `changes`;
+- the `result` of every doubt whose `target` is this feature.
+
+Where a change or a `result` differs from the old text, it replaces that text. Then call `speckit-specify` with all of
+that content (no number is specified; references to an old spec number are replaced by the new spec or the feature
+name; technical details of the old spec are not added), run `claim <feature id>`, compare both ways with the confirmed
+content, then save `reviewed`. Generated specs are written in the decided language (Traditional Chinese by default,
+normative words in English; follow the language of existing documents in the new project). No file path or code of the
+old project goes into a spec. When generation fails, list what was and was not generated, do not write anything by
+hand, and say that running `/sdd-rebuild` again continues.
 
 ## Stage 9 — Finish
 

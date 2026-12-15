@@ -129,6 +129,23 @@ def test_work_with_git_repository_uses_git_ignore(sdd_rebuild, tmp_path):
     assert "src/a.py" in paths and "secret-notes/n.txt" not in paths
 
 
+@pytest.mark.parametrize("git,ignore", [(False, ""), (True, ""), (True, "specs/\n")])
+def test_every_canonical_spec_is_readable_whatever_is_excluded(sdd_rebuild, tmp_path, git, ignore):
+    old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC, "build": SPEC, "vendor": SPEC},
+                           extra={".gitignore": ignore, "specs/build/out.txt": "x\n", "src/a.py": "a\n"})
+    new = make_rebuild_new(tmp_path)
+    checked = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    documents = {d["path"] for d in checked.out["old"]["documents"]}
+    assert {"specs/001-alpha/spec.md", "specs/build/spec.md", "specs/vendor/spec.md"} <= documents
+    for scope in ((), ("--scope", "src")):
+        listed = run_rebuild(sdd_rebuild, new, "files", "--old", str(old), *scope)
+        paths = {f["path"] for f in listed.out["files"]}
+        assert documents <= paths and "specs/build/out.txt" not in paths
+    for path in sorted(documents):
+        shown = run_rebuild(sdd_rebuild, new, "show", path, "--old", str(old))
+        assert shown.code == 0 and shown.out["from"] == "old"
+
+
 @pytest.mark.parametrize("git", [False, True])
 def test_no_command_writes_to_the_old_project(sdd_rebuild, tmp_path, git):
     old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC},

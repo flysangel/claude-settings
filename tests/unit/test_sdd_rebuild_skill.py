@@ -268,6 +268,34 @@ def test_stage_3_prefers_the_canonical_spec_and_lists_contradictions():
         assert words in three, words
 
 
+def test_stages_7_and_8_hand_over_every_source_of_the_confirmed_content():
+    body = text(SKILL_MD)
+    seven = section(body, "## Stage 7", "## Stage 8")
+    eight = section(body, "## Stage 8", "## Stage 9")
+    for stage in (seven, eight):
+        for words in ("all of", "`from`", "`show`", "`derived`", "not `dropped`", "`changes`", "`result`", "doubt"):
+            assert words in stage, words
+    assert "no document to show" in eight
+    assert eight.index("`result`") < eight.index("call `speckit-specify`")
+
+
+def test_a_narrowed_scope_must_be_saved_before_show_uses_it():
+    body = text(SKILL_MD)
+    saved_scope = "`scope: {derive: true, paths: [...]}`"
+    using = section(body, "## Using the script", "## Stage 1")
+    too_large = using[using.index("`too-large`"):]
+    three = section(body, "## Stage 3", "## Stage 4")
+    assert saved_scope in section(body, "## Stage 2", "## Stage 3")
+    for part in (too_large, three):
+        assert saved_scope in part and "only the saved `scope`" in part and "`evidence` check" in part
+
+
+def test_stage_3_lists_every_unconfirmed_item_of_a_document_as_a_doubt():
+    three = section(text(SKILL_MD), "## Stage 3", "## Stage 4")
+    for words in ("NEEDS CLARIFICATION", "`unconfirmed` doubt", "even when everything is kept"):
+        assert words in three, words
+
+
 def test_readme_distinguishes_secret_files_by_name_from_files_with_secret_lines():
     body = " ".join(text(README_MD).split())
     assert "含疑似機密的檔案不會被開啟" not in body

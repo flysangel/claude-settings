@@ -378,7 +378,8 @@ def always_read(path: str) -> bool:
 class Scan:
     """Every readable file of a project with its size, and every excluded file or folder with its category."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, documents: list[str]):
+        """documents are the canonical documents of R2: readable whatever git ignores or a folder is called."""
         self.root = root
         self.readable: dict[str, int] = {}
         self.skipped: list[tuple[str, str]] = []
@@ -393,6 +394,10 @@ class Scan:
             category, size = file_category(root, CONSTITUTION_PATH)
             if category is None:
                 self.readable[CONSTITUTION_PATH] = size
+        for path in documents:
+            if path not in self.readable:
+                self.readable[path] = (root / path).stat().st_size
+        self.skipped = [(category, path) for category, path in self.skipped if path not in self.readable]
 
     def _add_file(self, path: str) -> None:
         category, size = file_category(self.root, path)
@@ -616,7 +621,7 @@ class OldProject:
         old_path = Path(self.path)
         self.leftovers = leftovers_of(old_path)
         self.documents, self.irregular = read_documents(old_path)
-        self.scan = Scan(old_path)
+        self.scan = Scan(old_path, [d["path"] for d in self.documents])
         if not self.scan.readable and not self.documents:
             self.state = "empty"
 
@@ -1518,6 +1523,11 @@ def command_save(io: Io, options: dict) -> int:
                 return io.fail(f"the evidence {path} is not a readable file of the old project", "invalid",
                                path="evidence", file=path)
     if confirming and (previous is None or previous["phase"] != "confirmed"):
+        for index, rule in enumerate(progress["target"]["governance"]):
+            if not rule["from"]:  # the maintainer never saw it in the summary
+                error = Invalid(f"target.governance[{index}].from",
+                                "may be empty only for a governance rule added after the summary was confirmed")
+                return io.fail(str(error), "invalid", path=error.path)
         errors = confirm_problems(progress, snapshot, root)
         if errors:
             return io.fail(PREVIEW_INVALID, "invalid", errors=errors)

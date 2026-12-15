@@ -193,6 +193,11 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
     捨棄／合併／修改、`claim` 接續、既有 constitution 與 spec 以指紋驗證、`leftovers` 只判斷存在、`check` 的 reason、部署刪除整個 skill）。
     情境 4（來源標示）與 6（全新需求）屬對話行為，只有 SKILL.md 的內容檢查，需人工驗收。
   - 全部測試在 Linux 為 1202 passed、8 skipped（移除 sdd-export 與世代測試後的數量）。
+- 實作決定（T051–T055）：
+  - T052：在 `save` 而不是 `confirm_problems` 檢查，因為要看前一次存檔的 `phase`；`deciding` 的進度本來就不能有這種項目，`preview` 不受影響。
+    以 `invalid` 回報並指出 `target.governance[n].from`，沿用 T046 的 reason，不新增 reason。
+  - T055：`Scan` 直接採用 `read_documents` 的結果，讓「正規文件」只有一處判定（R2）；同資料夾的其他檔案仍照原規則排除。
+  - T051：`evidence` 不交給 `speckit-specify`，因為 spec 不得附舊專案的檔案路徑；修改或疑點結論與舊文字不同時，以前者為準。
 
 ---
 
@@ -208,8 +213,8 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 ## Phase 9: Convergence
 
-- [ ] T051 在 `home/skills/sdd-rebuild/SKILL.md` 階段 8 明寫每個功能交給 `speckit-specify` 的內容是 data-model.md 規定的全部來源：`from` 各項正規文件的 `show` 內容、狀態不是 `dropped` 的導出需求、`changes`、納入此功能的疑點 `result`（導出的功能沒有文件可 `show`）；目前只寫「print the sources with `show`」並以該內容產生，會漏掉修改與導出的需求。階段 7 的原則與治理規則同樣補上導出需求與疑點 `result`，並在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-004、US3/AC4、data-model.md Target 的項目 (partial)
-- [ ] T052 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 拒絕在 `phase` 由 `deciding` 變為 `confirmed`（或第一次存檔就是 `confirmed`）的那次 `save` 夾帶 `from` 為 `[]` 的 `target.governance` 項目，只有先前已是 `confirmed` 時才可新增，並在 `tests/unit/test_sdd_rebuild.py` 加入測試；目前這樣的存檔會成功，沒有來源且未出現在摘要的規則因此被當成已確認 per FR-012、FR-013、data-model.md 狀態轉換 (contradicts)
-- [ ] T053 在 `home/skills/sdd-rebuild/SKILL.md` 階段 2、3 與 `too-large` 的處理說明中明寫：維護者選定的範圍必須以 `scope: {derive: true, paths: [...]}` 用 `save` 存檔後，`show` 與 `evidence` 檢查才會採用；目前只說以 `files --scope` 縮小範圍，但 `show` 只看已存的 `scope`，照做仍會得到 `too-large`。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-010、T048 (partial)
-- [ ] T054 在 `home/skills/sdd-rebuild/SKILL.md` 階段 3 明寫：讀正規文件時，文件中標為待確認（或 NEEDS CLARIFICATION）的每個項目都要列為 `unconfirmed` 疑點，即使選擇全部保留也逐項請維護者決定；目前只列出 `unconfirmed` 這個值，沒有說明它的用途。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-021、spec Edge Cases、data-model.md Doubt (partial)
-- [ ] T055 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 讓 `check` 判定為正規文件的每份 spec 都在 `files` 與 `show` 的可讀集合中，不受 gitignore 與資料夾名稱排除（例如 `specs/build/spec.md`、被忽略的 `specs/`）影響；目前只有 constitution 有此處理，這些 spec 不會列在 `files`，取得快照前 `show` 回報 `not-readable`。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試 per FR-004、contracts/cli.md files、data-model.md OldProject (partial)
+- [x] T051 在 `home/skills/sdd-rebuild/SKILL.md` 階段 8 明寫每個功能交給 `speckit-specify` 的內容是 data-model.md 規定的全部來源：`from` 各項正規文件的 `show` 內容、狀態不是 `dropped` 的導出需求、`changes`、納入此功能的疑點 `result`（導出的功能沒有文件可 `show`）；目前只寫「print the sources with `show`」並以該內容產生，會漏掉修改與導出的需求。階段 7 的原則與治理規則同樣補上導出需求與疑點 `result`，並在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-004、US3/AC4、data-model.md Target 的項目 (partial)
+- [x] T052 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 拒絕在 `phase` 由 `deciding` 變為 `confirmed`（或第一次存檔就是 `confirmed`）的那次 `save` 夾帶 `from` 為 `[]` 的 `target.governance` 項目，只有先前已是 `confirmed` 時才可新增，並在 `tests/unit/test_sdd_rebuild.py` 加入測試；目前這樣的存檔會成功，沒有來源且未出現在摘要的規則因此被當成已確認 per FR-012、FR-013、data-model.md 狀態轉換 (contradicts)
+- [x] T053 在 `home/skills/sdd-rebuild/SKILL.md` 階段 2、3 與 `too-large` 的處理說明中明寫：維護者選定的範圍必須以 `scope: {derive: true, paths: [...]}` 用 `save` 存檔後，`show` 與 `evidence` 檢查才會採用；目前只說以 `files --scope` 縮小範圍，但 `show` 只看已存的 `scope`，照做仍會得到 `too-large`。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-010、T048 (partial)
+- [x] T054 在 `home/skills/sdd-rebuild/SKILL.md` 階段 3 明寫：讀正規文件時，文件中標為待確認（或 NEEDS CLARIFICATION）的每個項目都要列為 `unconfirmed` 疑點，即使選擇全部保留也逐項請維護者決定；目前只列出 `unconfirmed` 這個值，沒有說明它的用途。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-021、spec Edge Cases、data-model.md Doubt (partial)
+- [x] T055 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 讓 `check` 判定為正規文件的每份 spec 都在 `files` 與 `show` 的可讀集合中，不受 gitignore 與資料夾名稱排除（例如 `specs/build/spec.md`、被忽略的 `specs/`）影響；目前只有 constitution 有此處理，這些 spec 不會列在 `files`，取得快照前 `show` 回報 `not-readable`。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試 per FR-004、contracts/cli.md files、data-model.md OldProject (partial)
