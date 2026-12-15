@@ -891,3 +891,28 @@ def test_settings_broken_during_the_test_are_not_replaced(machine, text, reason)
     assert results(result) == [("agy-good", True, None)]
     assert result.json["written"] is False and result.json["models"] == []
     assert machine.config.read_bytes() == text.encode("utf-8")
+
+
+# ---------------------------------------------------------------- model args
+
+
+def test_model_args_without_prompt_keep_the_default_command(sdd_models, tmp_path):
+    command = ["tool-command"]
+
+    assert sdd_models.model_args("agy", command, "agy-good", tmp_path) == [
+        "tool-command", "--model", "agy-good", "--add-dir", str(tmp_path), "--dangerously-skip-permissions",
+        "--print", sdd_models.PROMPT]
+    assert sdd_models.model_args("copilot", command, "cop-good", tmp_path) == [
+        "tool-command", "--model", "cop-good", "--allow-all-tools", "--no-ask-user", "--no-custom-instructions",
+        "--disable-builtin-mcps", "--no-auto-update", "--no-color", "--silent", "--prompt", sdd_models.PROMPT]
+
+
+@pytest.mark.parametrize(("tool", "model"), [("agy", "agy-good"), ("copilot", "cop-good")])
+def test_model_args_with_prompt_change_only_the_prompt(sdd_models, tmp_path, tool, model):
+    command = ["tool-command"]
+
+    default = sdd_models.model_args(tool, command, model, tmp_path)
+    custom = sdd_models.model_args(tool, command, model, tmp_path, prompt="Do it.")
+
+    assert default[-1] == sdd_models.PROMPT
+    assert custom == [*default[:-1], "Do it."]

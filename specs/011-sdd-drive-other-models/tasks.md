@@ -107,11 +107,11 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 ## Phase 8: Polish & Cross-Cutting
 
-- [ ] T027 [P] 更新 `tests/unit/test_sdd_drive_skill.py`：SKILL.md 與 README 的關鍵字與順序檢查（FR-021、contracts/skill.md），並確認 skill 資料夾仍恰好三個檔案
-- [ ] T028 [P] 更新 `home/skills/sdd-drive/README.md`（繁體中文）：新增「使用其他模型」，並修正前置需求、「只需要 Claude Code」「本 skill 不 commit」「模型的選擇」「紀錄」的說法
-- [ ] T029 [P] 更新 `home/skills/sdd-models/README.md`：移除「還不會使用這份設定」的說法
-- [ ] T030 [P] 更新根目錄 `README.md` 的 `/sdd-drive` 與 `/sdd-models` 兩節
-- [ ] T031 [P] 在 `tests/unit/test_sdd_models.py` 確認 `model_args` 預設行為不變（新增 `prompt` 參數的測試）
+- [X] T027 [P] 更新 `tests/unit/test_sdd_drive_skill.py`：SKILL.md 與 README 的關鍵字與順序檢查（FR-021、contracts/skill.md），並確認 skill 資料夾仍恰好三個檔案
+- [X] T028 [P] 更新 `home/skills/sdd-drive/README.md`（繁體中文）：新增「使用其他模型」，並修正前置需求、「只需要 Claude Code」「本 skill 不 commit」「模型的選擇」「紀錄」的說法
+- [X] T029 [P] 更新 `home/skills/sdd-models/README.md`：移除「還不會使用這份設定」的說法
+- [X] T030 [P] 更新根目錄 `README.md` 的 `/sdd-drive` 與 `/sdd-models` 兩節
+- [X] T031 [P] 在 `tests/unit/test_sdd_models.py` 確認 `model_args` 預設行為不變（新增 `prompt` 參數的測試）
 - [ ] T032 執行 `uv run --with pytest pytest`，修正失敗；確認 Windows 的 `.cmd` 相關路徑在測試中被涵蓋，並依 quickstart.md 檢查自動測試不使用網路與額度
 
 ---

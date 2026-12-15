@@ -47,4 +47,4 @@
 
 - `claude` 只會被列出，不能挑選。它永遠是 `/sdd-drive` 最後的備援。
 - 不設定 Claude 在各階段使用的模型。
-- 讀取設定檔並把工作交給其他模型，屬於 spec 011。目前的 `/sdd-drive` 還不會使用這份設定。
+- `/sdd-drive` 會讀取這份設定。做 implement 的機械性工作時，依優先順序使用其他模型，都不能用時由 Claude 接手；被排除的專案只由 Claude 做。細節見 `sdd-drive` README 的「使用其他模型」一節。本 skill 本身不交派任何工作。

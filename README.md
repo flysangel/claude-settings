@@ -134,8 +134,9 @@ Windows PowerShell：
 中斷或用量上限（沒有重置時間或再次中斷）時停止並回報；再輸入一次 `/sdd-drive` 會依檔案狀態從未完成處接續。
 有重置時間的用量上限會在重置後自動接續一次（維護者不在場時也會）。導入前已全部勾選的 spec 是既有的基準，只測試、不做對照檢查。
 implement 時，標 `[P]` 的任務會分批由多個 subagent 同時執行，數量依 5 小時用量的剩餘比例自動調整。
+若已用 `/sdd-models` 設定其他工具的模型，implement 中機械性的工作會依排定的順序交給它們；全部不能用時由 Claude 接手，做失敗時停止、下一次由 Claude 修復，其他階段一律由 Claude 做。
 每份 spec 一個分支、後一份疊在前一份之上；子 session 會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
-要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、Claude Code（`claude -p`）與 `uv`。
+要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、Claude Code（`claude -p`）與 `uv`；`agy` 與 `copilot` 是選用的。
 細節見 [home/skills/sdd-drive/README.md](home/skills/sdd-drive/README.md)。
 
 ## 選擇 /sdd-drive 可用的其他模型
@@ -149,7 +150,7 @@ implement 時，標 `[P]` 的任務會分批由多個 subagent 同時執行，�
 測試會實際呼叫模型並用掉該工具的額度，只寫入通過的模型。
 設定檔是 `~/.claude/sdd-models.json`，每台機器一份、不入庫。
 使用其他模型會把專案的程式碼傳給該工具的廠商；不能外傳的專案請執行 `/sdd-models exclude`。
-目前的 `/sdd-drive` 還不會讀取這份設定，這屬於 spec 011。
+`/sdd-drive` 會讀取這份設定，implement 中機械性的工作會依排定的順序交給這些模型做。
 前置需求：`uv`、同時部署 `sdd-grill`、已安裝並自行登入 `agy` 或 `copilot`。
 細節見 [home/skills/sdd-models/README.md](home/skills/sdd-models/README.md)。
 
