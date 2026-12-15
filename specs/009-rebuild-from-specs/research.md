@@ -100,3 +100,5 @@
   的內容檢查加 quickstart 的人工驗收涵蓋。
 - **Rationale**: 與其他 spec 一致；2026-12-15 在 Linux 執行現有測試為 2480 passed、9 skipped，可作為改寫前的基準。
 - **Alternatives considered**: 在 CI 執行真正的 Claude 對話（需要憑證、費用且結果不固定）。
+
+- 實作前基準（2026-12-15，Linux）：2480 passed、9 skipped。

@@ -1,0 +1,147 @@
+"""Read-only scan of the old project: files, show, exclusions, secrets and the zero-write guarantee.
+
+Contract: specs/009-rebuild-from-specs/contracts/cli.md and data-model.md. Every fake secret is put together at run
+time; none is a real credential.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from conftest import (
+    OLD_CONSTITUTION,
+    OLD_SPEC,
+    keep_all_progress,
+    make_rebuild_new,
+    make_rebuild_old,
+    run_rebuild,
+    tree_snapshot,
+)
+
+pytestmark = pytest.mark.usefixtures("export_env")
+
+SPEC = OLD_SPEC.format(name="alpha")
+
+
+def fake_secret_line() -> str:
+    return "api" + "_key = " + "FAKE" + "value123"
+
+
+@pytest.fixture
+def pair(tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-alpha": SPEC, "002-beta": OLD_SPEC.format(name="beta")})
+    new = make_rebuild_new(tmp_path)
+    return old, new
+
+
+def test_files_lists_readable_files_and_excludes_the_rest(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-a": SPEC}, extra={
+        "src/app.py": "print(1)\n", "node_modules/x/index.js": "x\n", "dist/out.js": "y\n",
+        "logo.png": b"\x89PNG\x00", "package-lock.json": "{}\n", ".env": "A=1\n",
+        "specs/001-a/plan.md": "# plan\n", "data.bin": b"\x00\x01",
+    })
+    new = make_rebuild_new(tmp_path)
+    result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    assert result.code == 0
+    paths = [f["path"] for f in result.out["files"]]
+    assert "src/app.py" in paths and "specs/001-a/spec.md" in paths and ".specify/memory/constitution.md" in paths
+    for gone in ("node_modules/x/index.js", "dist/out.js", "logo.png", "package-lock.json", ".env",
+                 "specs/001-a/plan.md", "data.bin"):
+        assert gone not in paths
+    skipped = result.out["skipped"]
+    assert skipped["dependency"] == 1 and skipped["build"] == 1 and skipped["secret"] == 1
+    assert skipped["planning"] == 1 and skipped["generated"] == 1
+    assert result.out["secret_files"] == [".env"]
+
+
+def test_files_scope_keeps_documents_and_rejects_bad_scopes(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-a": SPEC}, extra={"src/a.py": "a\n", "lib/b.py": "b\n"})
+    new = make_rebuild_new(tmp_path)
+    result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old), "--scope", "src")
+    paths = [f["path"] for f in result.out["files"]]
+    assert "src/a.py" in paths and "lib/b.py" not in paths and "specs/001-a/spec.md" in paths
+    for bad in ("nope", "../x", "node_modules"):
+        bad_result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old), "--scope", bad)
+        assert bad_result.code == 1 and bad_result.out["reason"] == "usage"
+
+
+def test_too_large_lists_only_documents(sdd_rebuild, tmp_path, monkeypatch):
+    monkeypatch.setattr(sdd_rebuild, "MAX_FILES", 3)
+    old = make_rebuild_old(tmp_path, specs={"001-a": SPEC}, extra={f"src/f{i}.py": "x\n" for i in range(6)})
+    new = make_rebuild_new(tmp_path)
+    result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    assert result.out["too_large"] is True
+    assert sorted(f["path"] for f in result.out["files"]) == [".specify/memory/constitution.md", "specs/001-a/spec.md"]
+
+
+def test_masked_flag_and_show_withholds_secret_lines(sdd_rebuild, tmp_path):
+    line = fake_secret_line()
+    old = make_rebuild_old(tmp_path, extra={"src/conf.py": f"a = 1\n{line}\nb = 2\n"})
+    new = make_rebuild_new(tmp_path)
+    files = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    entry = next(f for f in files.out["files"] if f["path"] == "src/conf.py")
+    assert entry["masked"] is True
+    shown = run_rebuild(sdd_rebuild, new, "show", "src/conf.py", "--old", str(old))
+    assert shown.code == 0 and shown.out["from"] == "old"
+    assert shown.out["text"] == "a = 1\n[line 2 withheld: looks like a secret]\nb = 2\n"
+    assert "FAKEvalue123" not in shown.raw.decode()
+    assert shown.out["withheld"] == [2] and shown.out["lines"] == 4
+    part = run_rebuild(sdd_rebuild, new, "show", "src/conf.py", "--old", str(old), "--lines", "1-1")
+    assert part.out["text"] == "a = 1" and part.out["range"] == [1, 1] and part.out["withheld"] == []
+
+
+def test_private_key_is_withheld_whole(sdd_rebuild, tmp_path):
+    key = "-----BEGIN " + "RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END " + "RSA PRIVATE KEY-----\n"
+    old = make_rebuild_old(tmp_path, extra={"k.txt": "before\n" + key + "after\n"})
+    new = make_rebuild_new(tmp_path)
+    shown = run_rebuild(sdd_rebuild, new, "show", "k.txt", "--old", str(old))
+    assert "AAAA" not in shown.raw.decode() and "BBBB" not in shown.raw.decode()
+    assert shown.out["withheld"] == [2, 3, 4, 5]
+
+
+def test_show_refuses_unreadable_files_without_opening_secret_files(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, extra={".env": "TOKEN=" + "abc123def456\n", "node_modules/a.js": "a\n"})
+    new = make_rebuild_new(tmp_path)
+    for path, category in ((".env", "secret"), ("node_modules/a.js", "dependency"), ("nothing.txt", "missing")):
+        result = run_rebuild(sdd_rebuild, new, "show", path, "--old", str(old))
+        assert result.code == 1 and result.out["reason"] == "not-readable" and result.out["category"] == category
+        assert "abc123def456" not in result.raw.decode()
+
+
+def test_old_failures_use_check_reasons(sdd_rebuild, tmp_path):
+    new = make_rebuild_new(tmp_path)
+    missing = run_rebuild(sdd_rebuild, new, "files", "--old", str(tmp_path / "nope"))
+    assert (missing.code, missing.out["reason"]) == (3, "old-missing")
+    none = run_rebuild(sdd_rebuild, new, "files")
+    assert (none.code, none.out["reason"]) == (3, "old-required")
+    twice = run_rebuild(sdd_rebuild, new, "files", "--old", "a", "--old", "b")
+    assert (twice.code, twice.out["reason"]) == (1, "usage")
+
+
+def test_work_with_git_repository_uses_git_ignore(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, git=True, extra={".gitignore": "secret-notes/\n", "secret-notes/n.txt": "n\n",
+                                                      "src/a.py": "a\n"})
+    new = make_rebuild_new(tmp_path)
+    result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    paths = [f["path"] for f in result.out["files"]]
+    assert "src/a.py" in paths and "secret-notes/n.txt" not in paths
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_no_command_writes_to_the_old_project(sdd_rebuild, tmp_path, git):
+    old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC},
+                           extra={"src/a.py": "a\n", ".sdd-export/nutrients.json": "{}\n"})
+    new = make_rebuild_new(tmp_path)
+    before = tree_snapshot(old, ())
+    mtimes = {p: p.stat().st_mtime_ns for p in old.rglob("*")}
+    progress = keep_all_progress(old, ["001-alpha"])
+    run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    run_rebuild(sdd_rebuild, new, "show", "src/a.py", "--old", str(old))
+    assert run_rebuild(sdd_rebuild, new, "save", stdin=progress).code == 0
+    run_rebuild(sdd_rebuild, new, "preview")
+    run_rebuild(sdd_rebuild, new, "save", "--refresh-source", stdin=progress)
+    run_rebuild(sdd_rebuild, new, "clear")
+    assert tree_snapshot(old, ()) == before
+    assert {p: p.stat().st_mtime_ns for p in old.rglob("*")} == mtimes
+    assert not (old / ".sdd-rebuild").exists()

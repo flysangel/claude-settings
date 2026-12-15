@@ -31,8 +31,8 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 **Purpose**: 確認基準，避免改寫時失去對照
 
-- [ ] T001 在 repo 根目錄執行 `uv run --with pytest pytest`，把通過與略過的數量記在 `specs/009-rebuild-from-specs/research.md` R12 之後的一行備註（基準應約為 2480 passed、9 skipped）
-- [ ] T002 [P] 閱讀現行 `home/skills/sdd-export/scripts/sdd_export.py` 的唯讀掃描（排除規則、`Scan`、範圍檢查、大小門檻、機密檔名判定）與 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的進度、`claim`、`focus`、`clear`，不寫檔；結論只用於後續任務
+- [X] T001 在 repo 根目錄執行 `uv run --with pytest pytest`，把通過與略過的數量記在 `specs/009-rebuild-from-specs/research.md` R12 之後的一行備註（基準應約為 2480 passed、9 skipped）
+- [X] T002 [P] 閱讀現行 `home/skills/sdd-export/scripts/sdd_export.py` 的唯讀掃描（排除規則、`Scan`、範圍檢查、大小門檻、機密檔名判定）與 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的進度、`claim`、`focus`、`clear`，不寫檔；結論只用於後續任務
 
 ---
 
@@ -42,16 +42,16 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 **⚠️ CRITICAL**: 完成前不得開始任何 user story
 
-- [ ] T003 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 移入 `sdd_export.py` 的唯讀掃描（排除類別 `ignored`、`dependency`、`build`、`tooling`、`generated`、`secret`、`binary`、`large`、`planning`；範圍檢查；大小門檻 1500 個檔案／10 MB／兩個以上含套件資訊檔的區域；機密檔名判定），機密樣式直接用相鄰 `sdd_grill.py` 的 `SECRET_PATTERNS`；依 data-model.md `OldProject.inventory`、`OldProject.state`
-- [ ] T004 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `OldProject.documents` 與 `OldProject.irregular` 的正規文件判定（單一函式，research.md R2：constitution 為 `.specify/memory/constitution.md`、spec 為 `specs/<資料夾>/spec.md`，一般檔案、UTF-8、非空白、非範本；`sha256` 以 LF 統一後計算）與 `OldProject.leftovers`（只 `lstat` 判斷 `.sdd-export`、`.sdd-rebuild/lineage.json`，不開檔）
-- [ ] T005 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 移除養分、匯出載入、世代紀錄與教訓的所有程式，以及對 `sdd_export.py` 的 `importlib` 載入；保留 `sdd_grill.py` 的載入，缺少時回報 `dependency`（離開碼 3）
-- [ ] T006 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作進度 schema 2 的讀寫（data-model.md `Progress.schema`、`Progress.tool`、`Progress.phase`、`Progress.stage`；未列出的欄位一律拒收；原子寫入；`.specify/sdd-rebuild/` 的 `.gitignore`；有不明檔案時回報 `conflict`）與 schema 1 的 `progress-outdated`
-- [ ] T007 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `check`：輸出欄位與 contracts/cli.md 相同，reason 與離開碼依表的順序（`speckit-missing`、`speckit-incomplete`、`old-required`、`old-missing`、`old-not-folder`、`old-empty`、`same-project`、`old-inside-new`、`new-inside-old`、`progress-unreadable`、`progress-outdated`、`old-mismatch`），輸出 `next.step` 與 `changed`、`source_changed`；舊專案只讀，路徑一律 `/`
-- [ ] T008 在 `tests/conftest.py` 移除 export 與 lineage 的 helper，改寫 rebuild 的 helper（建立舊專案、新專案、已導入 Spec Kit 的假專案；假機密在執行時組成）
-- [ ] T009 [P] 新增 `tests/unit/test_sdd_rebuild_scan.py`：移植 `test_sdd_export.py` 中仍適用的掃描測試（排除類別、範圍、大小門檻、機密檔不開啟、`planning` 排除），並加入「每個指令前後比對整棵舊專案（含 `.git/`）的內容與修改時間」的零異動測試（FR-003、FR-008、SC-001）
-- [ ] T010 改寫 `tests/unit/test_sdd_rebuild.py` 的 `check` 部分：覆蓋 contracts/cli.md 每個 reason 與離開碼、`leftovers` 只判斷存在不讀取（FR-019）、schema 1 進度為 `progress-outdated`、未知欄位拒收、`dependency` 缺少 sdd-grill
-- [ ] T011 刪除 `tests/unit/test_sdd_rebuild_generations.py` 與 `tests/unit/fixtures/sdd_rebuild/` 中的 lineage fixture（FR-018）
-- [ ] T012 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_scan.py tests/unit/test_sdd_secret_patterns.py`；`test_sdd_secret_patterns.py` 改為只驗 sdd-grill 的樣式並確認 sdd-rebuild 用的是同一份
+- [X] T003 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 移入 `sdd_export.py` 的唯讀掃描（排除類別 `ignored`、`dependency`、`build`、`tooling`、`generated`、`secret`、`binary`、`large`、`planning`；範圍檢查；大小門檻 1500 個檔案／10 MB／兩個以上含套件資訊檔的區域；機密檔名判定），機密樣式直接用相鄰 `sdd_grill.py` 的 `SECRET_PATTERNS`；依 data-model.md `OldProject.inventory`、`OldProject.state`
+- [X] T004 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `OldProject.documents` 與 `OldProject.irregular` 的正規文件判定（單一函式，research.md R2：constitution 為 `.specify/memory/constitution.md`、spec 為 `specs/<資料夾>/spec.md`，一般檔案、UTF-8、非空白、非範本；`sha256` 以 LF 統一後計算）與 `OldProject.leftovers`（只 `lstat` 判斷 `.sdd-export`、`.sdd-rebuild/lineage.json`，不開檔）
+- [X] T005 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 移除養分、匯出載入、世代紀錄與教訓的所有程式，以及對 `sdd_export.py` 的 `importlib` 載入；保留 `sdd_grill.py` 的載入，缺少時回報 `dependency`（離開碼 3）
+- [X] T006 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作進度 schema 2 的讀寫（data-model.md `Progress.schema`、`Progress.tool`、`Progress.phase`、`Progress.stage`；未列出的欄位一律拒收；原子寫入；`.specify/sdd-rebuild/` 的 `.gitignore`；有不明檔案時回報 `conflict`）與 schema 1 的 `progress-outdated`
+- [X] T007 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `check`：輸出欄位與 contracts/cli.md 相同，reason 與離開碼依表的順序（`speckit-missing`、`speckit-incomplete`、`old-required`、`old-missing`、`old-not-folder`、`old-empty`、`same-project`、`old-inside-new`、`new-inside-old`、`progress-unreadable`、`progress-outdated`、`old-mismatch`），輸出 `next.step` 與 `changed`、`source_changed`；舊專案只讀，路徑一律 `/`
+- [X] T008 在 `tests/conftest.py` 移除 export 與 lineage 的 helper，改寫 rebuild 的 helper（建立舊專案、新專案、已導入 Spec Kit 的假專案；假機密在執行時組成）
+- [X] T009 [P] 新增 `tests/unit/test_sdd_rebuild_scan.py`：移植 `test_sdd_export.py` 中仍適用的掃描測試（排除類別、範圍、大小門檻、機密檔不開啟、`planning` 排除），並加入「每個指令前後比對整棵舊專案（含 `.git/`）的內容與修改時間」的零異動測試（FR-003、FR-008、SC-001）
+- [X] T010 改寫 `tests/unit/test_sdd_rebuild.py` 的 `check` 部分：覆蓋 contracts/cli.md 每個 reason 與離開碼、`leftovers` 只判斷存在不讀取（FR-019）、schema 1 進度為 `progress-outdated`、未知欄位拒收、`dependency` 缺少 sdd-grill
+- [X] T011 刪除 `tests/unit/test_sdd_rebuild_generations.py` 與 `tests/unit/fixtures/sdd_rebuild/` 中的 lineage fixture（FR-018）
+- [X] T012 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_scan.py tests/unit/test_sdd_secret_patterns.py`；`test_sdd_secret_patterns.py` 改為只驗 sdd-grill 的樣式並確認 sdd-rebuild 用的是同一份
 
 **Checkpoint**: `sdd_rebuild.py` 已不依賴 `sdd_export.py`，`check` 與掃描測試通過
 
