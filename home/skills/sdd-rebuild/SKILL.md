@@ -41,6 +41,48 @@ be decided mechanically and prints one JSON object. Its commands: `check`, `file
 At every stage state the result and the next step. If the maintainer stops midway, make sure the progress is saved
 and say that no document was generated; running `/sdd-rebuild` again continues from `next`.
 
+## Using the script
+
+Arguments: `check [--old <path>]`; `files [--old <path>] [--scope <path>]...`; `show <path> [--old <path>]
+[--lines <from>-<to>]`; `save [--refresh-source]`; `preview`; `claim <feature id> [--dir <specs/name>]`; `verify`;
+`focus`; `clear`. Without `--old` the script uses the old project in the saved progress.
+
+`save` reads the **whole** progress as one JSON object on stdin and replaces what was saved, so always send every
+field, not only the change. The script fills `source`, `baseline`, `saved_at` and `fingerprint`; do not send them.
+Unknown fields are refused. Send exactly these fields (a `null` where the value is not known yet):
+
+- `schema` (2), `tool` (`"sdd-rebuild"`), `old_project` (`old.path` from `check`), `language` (text, or `null` until
+  decided), `phase` (`deciding`, then `confirmed`), `stage` (`reading`, `items`, `summary`).
+- `scope`: `{derive, paths}`; `derive` false means only the canonical documents are used; `paths` are relative.
+- `items`: each has `id` (lowercase letters, digits and single hyphens, unique), `kind` (`principle`, `governance`,
+  `feature`), `title`, `origin` (`document`, `code`, `mixed`), `document` (canonical document path; `null` only when
+  `origin` is `code`), `derived`, `decision` (`null`, `keep`, `modify`, `merge`, `drop`) and `reason` (text or `null`).
+  `derived` is empty when `origin` is `document`, otherwise it holds requirements `{text, evidence, status}` where
+  `evidence` lists readable paths of the old project and `status` is `evidenced`, `pending`, `confirmed` or `dropped`.
+- `doubts`: each has `id`, `kind` (`bug`, `contradiction`, `improvement`, `unconfirmed`), `text`, `evidence` (at least
+  one path), `item` (an item `id` or `null`), `decision` (`null`, `include`, `modify`, `discard`), `result` (the text
+  taken in, else `null`) and `target` (the target entry it joins, else `null`).
+- `constitution`: `{action}` with `create`, `amend`, `keep` or `none`.
+- `target`: `principles`, `governance` and `features`, each a list of `{id, title, from, changes}`; `changes` is the list of decided modifications as text. `from` lists the
+  `id`s of items of the same kind and is never empty, except for a governance rule the maintainer agreed to keep
+  after `confirmed` (Stage 7). A feature also has `depends_on` (earlier feature ids), `existing_spec` (a `specs/<name>`
+  of the new project or `null`), `spec_dir` (only `claim` changes it; send the saved value) and `reviewed`.
+- `generation`: `{constitution}` with `pending`, `written`, `reviewed` or `not-needed`; it is `not-needed` when the
+  constitution action is `keep` or `none`.
+
+Handle these `reason`s instead of stopping; any other one falls under rule 11.
+
+- `save` `invalid`: read `path` (or `errors`), fix that field and save again; ask the maintainer only when the fix is
+  a decision. `secret`: remove the value from what you send, naming only the file and line. `frozen`: the decisions
+  were confirmed; do not retry, tell the maintainer the field cannot change. `source`: the old project cannot be
+  reached; ask the maintainer to restore it, then retry. `conflict` and `os-error`: report and stop.
+- `preview` `invalid`: fix each entry of `errors` by its `check`, save, preview again.
+- `files` or `show` `not-readable` or `usage`: say which path and the category (`too-large` means narrow the scope
+  with `files --scope`), then pick another file or leave it out.
+- `claim` `not-next`: run `check` and follow `next`. `none`: no new folder was made, so run `speckit-specify` again.
+  `ambiguous`: ask which candidate is the one just created, then `claim --dir`. `mismatch` and `secret`: report and stop.
+- `verify` or `focus` `mismatch-documents`: report the `failures` and stop.
+
 ## Stage 1 — Start
 
 Run `check` (with `--old <path>` when the path is known). When no path is given, ask the maintainer for one; do not
@@ -66,7 +108,9 @@ documents and whether to derive more from other content. Deriving needs a manage
 First `save` the progress (phase `deciding`, stage `reading`) so the script takes the snapshot of the documents.
 Read each document with `show`. To derive, read documents, settings, tests and code structure, one file at a time
 from `files`, and propose candidate items. Write requirements only as current behaviour, each with evidence (file
-paths); anything doubtful is a `pending` requirement or a separate doubt (`bug`, `contradiction`, `improvement`,
+paths). A feature that has a canonical spec is taken from that spec; derive only the features that have none. When a
+spec and the code contradict, list a `contradiction` doubt with both sides for the maintainer to decide, and mark where
+each item comes from with `origin`. Anything doubtful is a `pending` requirement or a separate doubt (`bug`, `contradiction`, `improvement`,
 `unconfirmed`). When there is nothing to propose, say so and stop.
 
 ## Stage 4 — What the new project already has

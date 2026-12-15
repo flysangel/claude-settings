@@ -234,3 +234,41 @@ def test_the_folder_holds_three_files():
     found = sorted(p.relative_to(SKILL_DIR).as_posix() for p in SKILL_DIR.rglob("*")
                    if p.is_file() and "__pycache__" not in p.parts)
     assert found == ["README.md", "SKILL.md", "scripts/sdd_rebuild.py"]
+
+
+# ------------------------------------------------- SKILL.md agrees with the script
+
+
+def test_using_the_script_lists_every_field_and_allowed_value(sdd_rebuild):
+    body = text(SKILL_MD)
+    using = section(body, "## Using the script", "## Stage 1")
+    for command in sdd_rebuild.COMMANDS:
+        assert f"`{command}" in using, command
+    for field in sdd_rebuild.PROGRESS_FIELDS:
+        assert f"`{field}`" in using, field
+    for field in ("document", "derived", "reason", "origin", "text", "evidence", "status", "result", "target",
+                  "from", "changes", "depends_on", "existing_spec", "spec_dir", "reviewed", "generation"):
+        assert f"`{field}`" in using, field
+    allowed = (sdd_rebuild.PHASES + sdd_rebuild.STAGES + sdd_rebuild.ACTIONS + sdd_rebuild.KINDS + sdd_rebuild.ORIGINS
+               + sdd_rebuild.DECISIONS + sdd_rebuild.DERIVED_STATUSES + sdd_rebuild.DOUBT_KINDS
+               + sdd_rebuild.DOUBT_DECISIONS + sdd_rebuild.GENERATION_STATES)
+    for value in allowed:
+        assert f"`{value}`" in using, value
+    assert "stdin" in using and "not-needed" in using and "`keep` or `none`" in using
+    for script_field in sdd_rebuild.SCRIPT_FIELDS:
+        assert script_field in using
+    for reason in ("invalid", "secret", "frozen", "source", "conflict", "none", "ambiguous", "mismatch",
+                   "not-next", "not-readable"):
+        assert f"`{reason}`" in using, reason
+
+
+def test_stage_3_prefers_the_canonical_spec_and_lists_contradictions():
+    three = section(text(SKILL_MD), "## Stage 3", "## Stage 4")
+    for words in ("canonical spec", "derive only", "contradict", "both sides", "`origin`"):
+        assert words in three, words
+
+
+def test_readme_distinguishes_secret_files_by_name_from_files_with_secret_lines():
+    body = " ".join(text(README_MD).split())
+    assert "含疑似機密的檔案不會被開啟" not in body
+    assert "依檔名判定為機密的檔案" in body and "仍可讀" in body and "遮蔽" in body
