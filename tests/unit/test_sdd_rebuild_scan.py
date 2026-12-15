@@ -1,6 +1,6 @@
 """Read-only scan of the old project: files, show, exclusions, secrets and the zero-write guarantee.
 
-Contract: specs/009-rebuild-from-specs/contracts/cli.md and data-model.md. Every fake secret is put together at run
+Contract: specs/012-rebuild-from-specs/contracts/cli.md and data-model.md. Every fake secret is put together at run
 time; none is a real credential.
 """
 

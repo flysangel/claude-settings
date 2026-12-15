@@ -1,6 +1,6 @@
 """Unit tests for home/skills/sdd-rebuild/scripts/sdd_rebuild.py: check, save, preview, claim, verify, focus, clear.
 
-The contract is specs/009-rebuild-from-specs/contracts/cli.md and data-model.md. Old and new projects are fake
+The contract is specs/012-rebuild-from-specs/contracts/cli.md and data-model.md. Old and new projects are fake
 projects under tmp_path; HOME points at a temporary folder (the export_env fixture).
 """
 

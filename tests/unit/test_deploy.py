@@ -333,7 +333,7 @@ def test_output_is_platform_neutral(env):
         assert str(env.home) not in out
 
 
-# ------------------------------------- spec 009: a whole skill disappears from the source
+# ------------------------------------- spec 012: a whole skill disappears from the source
 
 
 def test_a_skill_removed_from_the_source_disappears_from_the_machine(env):

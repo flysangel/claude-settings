@@ -1,11 +1,11 @@
 ---
 
-description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任務清單"
+description: "012 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任務清單"
 ---
 
 # Tasks: sdd-rebuild 以舊專案的 constitution 與 spec 重生
 
-**Input**: `/specs/009-rebuild-from-specs/` 的 spec.md、plan.md、research.md、data-model.md、contracts/cli.md、contracts/skill.md、quickstart.md
+**Input**: `/specs/012-rebuild-from-specs/` 的 spec.md、plan.md、research.md、data-model.md、contracts/cli.md、contracts/skill.md、quickstart.md
 
 **Prerequisites**: plan.md、spec.md（皆已具備）
 
@@ -17,7 +17,7 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 - **[P]**: 可平行（不同檔案、不依賴未完成的任務）
 - **[Story]**: US1–US4，對應 spec.md 的 user story
-- 路徑以 repo 根目錄為準；`data-model.md` 一律指 `specs/009-rebuild-from-specs/data-model.md`
+- 路徑以 repo 根目錄為準；`data-model.md` 一律指 `specs/012-rebuild-from-specs/data-model.md`
 
 ## 實作順序的限制（來自 plan.md）
 
@@ -31,7 +31,7 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 **Purpose**: 確認基準，避免改寫時失去對照
 
-- [X] T001 在 repo 根目錄執行 `uv run --with pytest pytest`，把通過與略過的數量記在 `specs/009-rebuild-from-specs/research.md` R12 之後的一行備註（基準應約為 2480 passed、9 skipped）
+- [X] T001 在 repo 根目錄執行 `uv run --with pytest pytest`，把通過與略過的數量記在 `specs/012-rebuild-from-specs/research.md` R12 之後的一行備註（基準應約為 2480 passed、9 skipped）
 - [X] T002 [P] 閱讀現行 `home/skills/sdd-export/scripts/sdd_export.py` 的唯讀掃描（排除規則、`Scan`、範圍檢查、大小門檻、機密檔名判定）與 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的進度、`claim`、`focus`、`clear`，不寫檔；結論只用於後續任務
 
 ---
@@ -155,7 +155,7 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 - [X] T042 [P] 確認路徑在 Windows 與 Linux 輸出一致（`/` 分隔、UTF-8、LF；Windows 路徑比較不分大小寫）：檢視 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 與 `tests/unit/test_sdd_rebuild_scan.py`，補上缺少的平台測試（FR-026、constitution II）
 - [X] T043 [P] 確認 `.github/workflows/ci.yml` 的 `test` job 已在兩個平台執行 `uv run --with pytest pytest`，不需修改；若有不同，只在 tasks.md 的 Notes 記錄
 - [X] T044 確認腳本 inline metadata 為 `dependencies = []`、只用標準函式庫、以 `uv run` 執行（constitution VII）；確認 `tools/deploy.py`、`specs/001`、`specs/002`、`specs/006`、`specs/007` 沒有被修改（`git diff main --stat`）
-- [X] T045 依 `specs/009-rebuild-from-specs/quickstart.md` 逐項核對自動測試已涵蓋的情境（1、2、3、5、7、8、9、10、11 的腳本部分），差異記在 Notes
+- [X] T045 依 `specs/012-rebuild-from-specs/quickstart.md` 逐項核對自動測試已涵蓋的情境（1、2、3、5、7、8、9、10、11 的腳本部分），差異記在 Notes
 
 ---
 

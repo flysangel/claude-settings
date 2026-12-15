@@ -1,6 +1,6 @@
 """Structure and content tests for home/skills/sdd-rebuild/ (SKILL.md, README.md and the script's static shape).
 
-The contract is specs/009-rebuild-from-specs/contracts/skill.md. The checks look for the meaning of each required
+The contract is specs/012-rebuild-from-specs/contracts/skill.md. The checks look for the meaning of each required
 instruction (key words, and the order of sections); they prove the instructions are present, not that Claude
 follows them, and they do not pin down wording.
 """
@@ -20,7 +20,7 @@ SKILL_DIR = REPO_ROOT / "home" / "skills" / "sdd-rebuild"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 README_MD = SKILL_DIR / "README.md"
 SCRIPT = SKILL_DIR / "scripts" / "sdd_rebuild.py"
-CLI_MD = REPO_ROOT / "specs" / "009-rebuild-from-specs" / "contracts" / "cli.md"
+CLI_MD = REPO_ROOT / "specs" / "012-rebuild-from-specs" / "contracts" / "cli.md"
 
 CJK = re.compile(r"[⺀-鿿가-힯豈-﫿＀-￯]")
 ABSOLUTE_PATH = re.compile(r"(?<![\w$}\"'.-])(/home/|/Users/|/root/|/tmp/|/usr/|/etc/|~/|[A-Za-z]:\\)")

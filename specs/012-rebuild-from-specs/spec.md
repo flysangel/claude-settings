@@ -1,6 +1,6 @@
 # Feature Specification: sdd-rebuild 以舊專案的 constitution 與 spec 重生
 
-**Feature Branch**: `009-rebuild-from-specs`
+**Feature Branch**: `012-rebuild-from-specs`
 
 **Created**: 2026-12-15
 

@@ -1,8 +1,8 @@
 # Implementation Plan: sdd-rebuild 以舊專案的 constitution 與 spec 重生
 
-**Branch**: `009-rebuild-from-specs` | **Date**: 2026-12-15 | **Spec**: [spec.md](./spec.md)
+**Branch**: `012-rebuild-from-specs` | **Date**: 2026-12-15 | **Spec**: [spec.md](./spec.md)
 
-**Input**: Feature specification from `/specs/009-rebuild-from-specs/spec.md`
+**Input**: Feature specification from `/specs/012-rebuild-from-specs/spec.md`
 
 ## Summary
 
@@ -63,7 +63,7 @@ SKILL.md 與 README 以內容檢查測試；對話行為依 [quickstart.md](./qu
 ### Documentation (this feature)
 
 ```text
-specs/009-rebuild-from-specs/
+specs/012-rebuild-from-specs/
 ├── plan.md
 ├── research.md
 ├── data-model.md

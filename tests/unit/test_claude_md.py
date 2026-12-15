@@ -135,7 +135,7 @@ def test_referenced_skills_exist_in_home_skills():
         assert (SKILLS_DIR / name / "SKILL.md").is_file(), name
 
 
-# ------------------------------------------- spec 009: 只剩一個重生指令
+# ------------------------------------------- spec 012: 只剩一個重生指令
 
 
 def test_the_rebuild_rule_names_only_sdd_rebuild_in_the_new_project():

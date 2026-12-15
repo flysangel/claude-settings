@@ -1,4 +1,4 @@
-"""sdd-grill (005) holds the patterns of what looks like a secret; sdd-rebuild (009) uses that very list.
+"""sdd-grill (005) holds the patterns of what looks like a secret; sdd-rebuild (012) uses that very list.
 
 These tests fail as soon as the list changes what it finds, and show sdd-rebuild reads the same list. Every token below is made up; none is a real credential.
 """

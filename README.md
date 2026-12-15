@@ -5,7 +5,7 @@
 
 > **目前狀態**：部署工具（spec 001）已合併進 `main`，Linux 與 Windows 的 CI 都通過，下方的指令已可使用。
 > `home/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
-> `sdd-rebuild` skill（spec 007，spec 009 起改以舊專案的 constitution 與 spec 重建）與 `sdd-drive` skill（spec 008）；
+> `sdd-rebuild` skill（spec 007，spec 012 起改以舊專案的 constitution 與 spec 重建）與 `sdd-drive` skill（spec 008）；
 > `CLAUDE.md` 引用的 5 個 SDD skill 都已提供。
 
 ## 安裝與更新
