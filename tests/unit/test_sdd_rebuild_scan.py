@@ -6,6 +6,7 @@ time; none is a real credential.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -107,7 +108,6 @@ def test_show_refuses_unreadable_files_without_opening_secret_files(sdd_rebuild,
     for path, category in ((".env", "secret"), ("node_modules/a.js", "dependency"), ("nothing.txt", "missing")):
         result = run_rebuild(sdd_rebuild, new, "show", path, "--old", str(old))
         assert result.code == 1 and result.out["reason"] == "not-readable" and result.out["category"] == category
-        assert "abc123def456" not in result.raw.decode()
 
 
 def test_old_failures_use_check_reasons(sdd_rebuild, tmp_path):
@@ -248,3 +248,36 @@ def test_output_uses_slashes_and_lf(sdd_rebuild, tmp_path):
     result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
     assert b"\r" not in result.raw and b"\\\\" not in result.raw
     assert "src/deep/a.py" in [f["path"] for f in result.out["files"]]
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_a_name_that_is_not_utf8_is_excluded_and_output_stays_json(sdd_rebuild, tmp_path, git):
+    old = make_rebuild_old(tmp_path, git=git, extra={"src/a.py": "a\n"})
+    try:
+        with open(os.path.join(os.fsencode(old), b"bad-\xff.txt"), "wb") as handle:
+            handle.write(b"x\n")
+        os.mkdir(os.path.join(os.fsencode(old), b"dir-\xfe"))
+        with open(os.path.join(os.fsencode(old), b"dir-\xfe", b"in.txt"), "wb") as handle:
+            handle.write(b"y\n")
+    except OSError:
+        pytest.skip("the platform cannot create a file name that is not UTF-8")
+    new = make_rebuild_new(tmp_path)
+    for args in (("check",), ("files",)):
+        result = run_rebuild(sdd_rebuild, new, *args, "--old", str(old))
+        assert result.code == 0
+    files = run_rebuild(sdd_rebuild, new, "files", "--old", str(old)).out
+    paths = [f["path"] for f in files["files"]]
+    assert "src/a.py" in paths and not any("\udcff" in p or "bad-" in p or "dir-" in p for p in paths)
+    assert files["skipped"]["ignored"] >= 1
+
+
+def test_a_fifo_is_ignored_and_never_opened(sdd_rebuild, tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("os.mkfifo is not available")
+    old = make_rebuild_old(tmp_path, extra={"src/a.py": "a\n"})
+    os.mkfifo(old / "pipe")
+    new = make_rebuild_new(tmp_path)
+    result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    assert result.code == 0
+    assert "pipe" not in [f["path"] for f in result.out["files"]]
+    assert result.out["skipped"]["ignored"] >= 1

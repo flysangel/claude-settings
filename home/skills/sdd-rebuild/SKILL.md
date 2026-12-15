@@ -137,7 +137,7 @@ generated separately, or is dropped. Existing specs are never changed.
 
 When the new project already has a constitution, also present how its principles and governance rules differ from the
 old ones, one item at a time. The maintainer decides `keep` (the existing constitution stays as it is) or `amend`.
-On `amend`, only the additions and changes go to `speckit-constitution` (in Stage 7, after confirmation), which must everything else to stay as it is.
+On `amend`, only the additions and changes go to `speckit-constitution` (in Stage 7, after confirmation), which must leave everything else as it is.
 
 ## Stage 5 — Decide item by item
 

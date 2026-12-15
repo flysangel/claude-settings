@@ -204,6 +204,20 @@ def is_git_repository(root: Path) -> bool:
     return done is not None and done.returncode == 0 and done.stdout.strip() == b"true"
 
 
+def encodable(path: str) -> bool:
+    """False when the path holds bytes that are not valid UTF-8 (they come back as surrogates)."""
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def printable(path: str) -> str:
+    """The path with any invalid byte written as an escape, so that it can be output as UTF-8."""
+    return path.encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
 def git_list(root: Path, *args: str) -> list[str] | None:
     done = run_git(root, "ls-files", "-z", *args)
     if done is None or done.returncode != 0:
@@ -377,9 +391,12 @@ def file_category(root: Path, path: str, listed: set[str] | None = None) -> tupl
         if category:
             return category, 0
     try:
-        size = full.stat().st_size
+        info = full.stat()
     except OSError:
         return "ignored", 0
+    if not stat_module.S_ISREG(info.st_mode):
+        return "ignored", 0
+    size = info.st_size
     if size > LARGE_FILE:
         return "large", size
     try:
@@ -423,6 +440,9 @@ class Scan:
         self.skipped = [(category, path) for category, path in self.skipped if path not in self.readable]
 
     def _add_file(self, path: str) -> None:
+        if not encodable(path):
+            self.skipped.append(("ignored", printable(path)))
+            return
         category, size = file_category(self.root, path, self.listed)
         if category is None:
             self.readable[path] = size
@@ -437,7 +457,9 @@ class Scan:
             for name in sorted(dirs):
                 rel = prefix + name
                 category = folder_category(name, top=not prefix)
-                if (Path(current) / name).is_symlink():
+                if not encodable(rel):
+                    self.skipped.append(("ignored", printable(rel)))
+                elif (Path(current) / name).is_symlink():
                     self.skipped.append(("ignored", rel))
                 elif category:
                     self.skipped.append((category, rel))
@@ -453,6 +475,9 @@ class Scan:
             full = self.root / path
             if not full.is_file() and not full.is_symlink():
                 continue
+            if not encodable(path):
+                self.skipped.append(("ignored", printable(path)))
+                continue
             folder = excluded_folder(path)
             if folder:
                 folders.add(folder)
@@ -463,7 +488,7 @@ class Scan:
             self._add_file(path)
         self.skipped.extend(folders)
         ignored = git_list(self.root, "--others", "--ignored", "--exclude-standard", "--directory") or []
-        self.skipped.extend(("ignored", entry.rstrip("/")) for entry in ignored)
+        self.skipped.extend(("ignored", printable(entry.rstrip("/"))) for entry in ignored)
 
     def within(self, scopes: list[str]) -> tuple[dict[str, int], list[tuple[str, str]]]:
         """The readable files and the exclusions under the scopes; no scopes means the whole project."""
