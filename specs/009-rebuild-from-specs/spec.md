@@ -197,6 +197,8 @@ Claude 以它們的內容為準呈現摘要，維護者確認後，由 Spec Kit 
 ## Assumptions
 
 - 本功能修訂並取代 006 sdd-export 與 007 sdd-rebuild 的意圖與用法；`specs/006-sdd-export` 與 `specs/007-sdd-rebuild` 保留為歷史，不修改。
+- 本功能也取代 001 部署工具與 002 全域 CLAUDE.md 中關於「6 個 SDD skill」與 `sdd-export` 的條文（001 FR-002、002 FR-006 等），
+  檢查這些條文的測試一併更新；`specs/001-deploy-tool` 與 `specs/002-global-claude-md` 保留為歷史，不修改。
 - （待確認）「正規的 constitution 與 spec」指舊專案以 Spec Kit 慣例存放的 constitution 與各功能的 spec.md；確切的判定方式尚未經維護者確認。
 - 重要的經驗教訓若需延續，應寫進 constitution 或 spec，而不是另存成獨立文件。
 - 舊專案必須能以本機路徑存取；跨機器時由維護者先取得舊專案的 repo。
