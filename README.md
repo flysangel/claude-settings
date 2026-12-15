@@ -34,8 +34,15 @@ irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup
 
 確定要取代時加上 `--replace`，原檔會先備份：
 
+Linux：
+
 ```text
 curl -fsSL https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.sh | bash -s -- --replace
+```
+
+Windows PowerShell：
+
+```text
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1))) --replace
 ```
 
@@ -46,8 +53,15 @@ curl -fsSL https://raw.githubusercontent.com/flysangel/claude-settings/main/tool
 
 ## 移除
 
+Linux：
+
 ```text
 curl -fsSL https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.sh | bash -s -- remove
+```
+
+Windows PowerShell：
+
+```text
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1))) remove
 ```
 
@@ -111,6 +125,7 @@ curl -fsSL https://raw.githubusercontent.com/flysangel/claude-settings/main/tool
 只能由維護者在主 session 輸入；主 session 只執行腳本、等待與回報，不親自做。過程不等核可，只在失敗、對照檢查找到漏做、
 中斷或用量上限（沒有重置時間或再次中斷）時停止並回報；再輸入一次 `/sdd-drive` 會依檔案狀態從未完成處接續。
 有重置時間的用量上限會在重置後自動接續一次（維護者不在場時也會）。導入前已全部勾選的 spec 是既有的基準，只測試、不做對照檢查。
+implement 時，標 `[P]` 的任務會分批由多個 subagent 同時執行，數量依 5 小時用量的剩餘比例自動調整。
 每份 spec 一個分支、後一份疊在前一份之上；子 session 會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
 要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、Claude Code（`claude -p`）與 `uv`。
 細節見 [home/skills/sdd-drive/README.md](home/skills/sdd-drive/README.md)。

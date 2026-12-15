@@ -18,6 +18,8 @@ uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_drive.py" <command>
 
 Commands: `status`, `run --spec <dir> --phase <phase> --model <model> --reason "<reason>" [--resume] [--fresh]`,
 `watch`, `test --spec <dir>`, `finalize`, `cancel`, `clear`. Each prints one JSON object; decide only from its fields.
+The script also has `batch-start` and `batch-end`. They are only for the implement child session, which uses them to
+work on parallel tasks with several subagents at once; you MUST NOT run them.
 
 ## General rules (apply in every stage)
 
@@ -45,7 +47,8 @@ Commands: `status`, `run --spec <dir> --phase <phase> --model <model> --reason "
    the reason. Defaults: plan `opus`; tasks `sonnet`; implement `sonnet` for mechanical tasks, `opus` for new design
    or after a failure; check (the convergence check) `opus`. Do not default to `fable`; when you use it, the reason
    must say why a cheaper model is not enough. Within one run, do not use the strongest model for every child
-   session. When resuming, use `next.model`.
+   session. When resuming, use `next.model`. The model of an implement child session is also the upper limit for the
+   subagents it starts: they use the same model or a weaker one.
 9. **Secrets.** Never put a secret value in a reason or a report. Do not try to recover anything the script replaced
    with `(not shown...)`.
 10. **Unexpected results.** When the script returns an exit code or `reason` this document does not mention, or its
@@ -79,7 +82,7 @@ Order: run `status`, handle it with the table below, announce, then go to Stage 
 | `running: true` with `driver.phase` `running` or `resuming` | Report that a run is already in progress: its spec and phase (`running_attempt`), when it started, and whether it is an automatic resume. Do not start a second child session and do not `finalize`. Run `watch` in the background to take over (Stage 3B). |
 | `running: true` with `driver.phase: waiting` | Report per rule 13 that the driver is waiting for the usage limit to reset: which spec and phase, the kind of limit, when it will resume automatically (`driver.waiting_until`), and the current progress. Say the maintainer can simply ask to cancel the automatic resume. Run `watch` in the background (Stage 3B). |
 | `running: true` with only a launch in progress (`driver` is null) | Run `watch` in the background (Stage 3B). |
-| `last_attempt.auto` is `true` or `last_attempt.auto_resume` is not null | Before the announcement, report this attempt: it was interrupted by a usage limit, whether the automatic resume happened and its result (this happened while the maintainer was away). Then continue with the other rows. |
+| `last_attempt.auto` is `true` or `last_attempt.auto_resume` is not null | Before the announcement, report this attempt: it was interrupted by a usage limit, whether the automatic resume happened and its result (this happened while the maintainer was away). When its `phase` is `implement`, also report its batches (see "Reporting the batches" in Stage 3). Then continue with the other rows. |
 | `next.action: finalize` | Go to Stage 2. |
 | `dirty` is not empty and `leftovers: false` | List the paths. Explain that child sessions commit, so the maintainer must commit or handle these changes first. Do not discard anything, do not start a child session. Stop. |
 | `next.action: none` | Report that every spec is done and nothing is pending. Do not start a child session. Stop. |
@@ -88,7 +91,9 @@ Order: run `status`, handle it with the table below, announce, then go to Stage 
 
 ## Stage 2: Record an interrupted attempt (`finalize`)
 
-Run `finalize` (not in the background), then:
+Run `finalize` (not in the background), then follow the table. When the attempt's `phase` is `implement`, also report
+its batches (see "Reporting the batches" in Stage 3); a task whose `result` is `null` was still running or unrecorded
+when the run was interrupted.
 
 | Result | Next step |
 |---|---|
@@ -107,11 +112,25 @@ in one or two lines: the spec, the phase, the `outcome`, whether it was an autom
 model and `model_used`, and the reason. Then follow the table, judging by the last attempt and `status`.
 The output of `watch` (Stage 3B) has the same form and is handled with this table too.
 
+Reporting the batches: for every attempt whose `phase` is `implement`, also report each entry of `batches`, one line
+per batch:
+
+- its task IDs, each with its `model` (write `inherit` as the model of the child session) and its `result`;
+- `cap`, the most tasks allowed at once (`null`: no limit), and `remaining_percent`, the unused part of the 5-hour
+  usage limit when the batch started (`null`: say the usage of this batch could not be read, so the limit was 2);
+- every entry of `warnings`: `head-moved` (a commit appeared while the batch ran), `branch-changed` (the branch
+  changed, so the child stopped), `tasks-changed` (tasks.md changed while the batch ran).
+
+When `batches` is empty, say the tasks were done one after the other. When `unbatched` is not empty, list those tasks:
+they are marked `[P]` but were done outside any batch; this is not a failure. When `batches` is `null`, say the batch
+records cannot be read; the run itself is not affected, and once the maintainer agrees you can run `clear`, with the
+consequences described in the `state-unreadable` row of Stage 1.
+
 | `run` result | Next step |
 |---|---|
 | `outcome: succeeded` | Go back to the start of Stage 3 or Stage 4 (run `status` first). Do not wait for approval. |
 | `outcome: succeeded` with `phase: check` and `convergence: converged` | Report that the convergence check found nothing missing, so this spec is done (all tasks checked, tests passed, check passed). Go back to the start of Stage 3 or Stage 4 and begin the next spec. |
-| `outcome: failed` | Stop the whole run; do not start any later spec. Report the spec, the phase, `failure.kind`, `failure.step`, `failure.reason` and the phase's failure count. For `requirements`, say the maintainer needs to fix the spec or the constitution. For `blocked-task`, list the task IDs (`failure.tasks`) and say they need the maintainer or a push. Remind them that any uncommitted changes the child left are theirs to decide on. Say the next `/sdd-drive` retries this phase after the fix. |
+| `outcome: failed` | Stop the whole run; do not start any later spec. Report the spec, the phase, `failure.kind`, `failure.step`, `failure.reason` and the phase's failure count. For `requirements`, say the maintainer needs to fix the spec or the constitution. For `blocked-task`, list the task IDs (`failure.tasks`) and say they need the maintainer or a push. When the phase is `implement`, also list which tasks of this attempt were done and which failed (from `batches` and `summary`), and say the unfinished changes of failed batch tasks are in a separate commit whose message says so. Remind them that any uncommitted changes the child left are theirs to decide on. Say the next `/sdd-drive` retries this phase after the fix. |
 | `outcome: verify-failed` | Same as `failed`, explaining `detail.code`: `plan-missing` / `tasks-missing` (the child claimed success but the file is missing or still the template); `tasks-unfinished` (unchecked tasks remain); `tasks-removed` (tasks were deleted); `protected-changed` (list the changed constitution, spec or Spec Kit files from `detail.paths`; not reverted, ask the maintainer to check); `pushed` (remote-tracking refs changed; ask the maintainer to check the remote); `uncommitted` (changes were left uncommitted; nothing was discarded). For the check phase: `check-no-tasks` (the child said it appended tasks but tasks.md did not change; counted neither as done nor as gaps); `check-rewrote-tasks` (tasks.md was rewritten, checked or had tasks deleted instead of only appended to); `check-touched-files` (files other than tasks.md were changed; list `detail.paths`; not reverted). Say the next `/sdd-drive` checks again after the fix. |
 | `outcome: gaps-found` | Stop the whole run; do not fix anything and do not start any later spec. List every item of `findings` (ID, text, `source_ref`, `gap_type`; when `findings_total` is over 50, give the total). Say these were appended to tasks.md as unchecked tasks and committed, and give the spec's check failure count. Say the next `/sdd-drive` first implements these tasks, then tests and checks again; if the maintainer thinks an item is not needed, they can handle it in tasks.md themselves. When `detail.code` is `report-mismatch`, also say the child's claim did not match the file and the file was used. |
 | `status: waiting` (`auto_resume: waiting`) | Report per rule 13; say the driver will resume once automatically at `waiting_until`, the maintainer does not need to type anything, and they can ask to cancel. Run `watch` in the background (Stage 3B). |
@@ -174,7 +193,8 @@ Whenever the run ends or stops (every stop above), the final report includes:
 2. Why it stopped: for a failure, the spec, step, reason and failure count; for an interruption, its kind, stating
    clearly that it is not a failure; for a usage limit, rule 13, and whether the automatic resume already happened.
 3. Every child session of this run: spec, phase, `outcome`, requested model and actual model (`model_used`), and the
-   reason; when the convergence check found gaps, every item of `findings`.
+   reason; for implement, all of its batches (see "Reporting the batches" in Stage 3); when the convergence check
+   found gaps, every item of `findings`.
 4. The next step: what the next `/sdd-drive` will do; when everything is done, remind the maintainer to push and
    check CI on both platforms themselves, and the items in tasks.md's Notes that need them in person.
 
