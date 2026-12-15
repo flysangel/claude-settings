@@ -1,7 +1,7 @@
 # claude-settings Constitution
 
 claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行部署指令，以及以 Spec Kit
-為主的 6 個 SDD skill。
+為主的 SDD skill。
 
 ## Core Principles
 
@@ -56,4 +56,4 @@ claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行�
 - 本 constitution 優先於其他開發慣例。
 - 修訂 MUST 經維護者確認，並更新版本號。
 
-**Version**: 1.0.2 | **Ratified**: 2026-11-19 | **Last Amended**: 2026-11-20
+**Version**: 1.0.3 | **Ratified**: 2026-11-19 | **Last Amended**: 2026-12-15
