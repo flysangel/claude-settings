@@ -1,6 +1,6 @@
 """Structure tests for home/skills/sdd-models/.
 
-The contract is specs/009-sdd-models/contracts/skill.md.
+The contract is specs/010-sdd-models/contracts/skill.md.
 """
 
 from __future__ import annotations

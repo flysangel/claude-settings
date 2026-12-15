@@ -1,6 +1,6 @@
 # Feature Specification: sdd-drive 可把 implement 交給 Claude 以外的模型
 
-**Feature Branch**: `010-sdd-drive-other-models`
+**Feature Branch**: `011-sdd-drive-other-models`
 
 **Created**: 2026-12-15
 
@@ -124,7 +124,7 @@
 
 ## Assumptions
 
-- 依賴 `specs/008-sdd-drive`（被擴充的功能）與 `specs/009-sdd-models`（產生設定檔）。008 的 spec 不修改；本 spec 沒有提到的行為依 008。
+- 依賴 `specs/008-sdd-drive`（被擴充的功能）與 `specs/010-sdd-models`（產生設定檔）。008 的 spec 不修改；本 spec 沒有提到的行為依 008。
 - 本功能的目的是節省 Claude 用量，不是只在用量上限時備援，也不是為了取得第二意見。
 - Claude 不必放進清單，永遠是最後的備援。
 - 留給 plan 決定：claude、agy、copilot 各自如何啟動與取得結果。

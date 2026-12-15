@@ -50,13 +50,13 @@
 ### D4 `claude` 只顯示、不能挑選
 
 - **Decision**: 列出 `claude` 並標明它永遠是最後的備援，`apply` 不接受它。
-- **Rationale**: 滿足 FR-002 的「列出可用的工具」，同時遵守 FR-014；spec 的假設也說 Claude 不必放進清單，010 的 FR-001 則是交給「Claude 以外的模型」。
+- **Rationale**: 滿足 FR-002 的「列出可用的工具」，同時遵守 FR-014；spec 的假設也說 Claude 不必放進清單，011 的 FR-001 則是交給「Claude 以外的模型」。
 - **補充**: `agy`、`copilot` 提供的 Claude 模型可以挑選，因為用的是該工具的額度，符合節省 Claude 用量的目的。
 
 ### D5 提示很短，內容放在檔案
 
 - **Decision**: 命令列的提示固定為 `Read TASK.md in the current directory and do exactly what it says.`，工作寫在 `TASK.md`。
-- **Rationale**: Windows 的 `.cmd` 會經過 `cmd.exe`（E6），換行、引號、`%` 與 `&` 會被改寫，命令列也有長度上限。只用英文字母、空白與句點就沒有這個問題。010 可以沿用同樣的做法。
+- **Rationale**: Windows 的 `.cmd` 會經過 `cmd.exe`（E6），換行、引號、`%` 與 `&` 會被改寫，命令列也有長度上限。只用英文字母、空白與句點就沒有這個問題。011 可以沿用同樣的做法。
 - **Alternatives**: 以 stdin 傳入：兩個工具的行為沒有一致的文件說明。
 
 ### D6 測試的內容與判定
@@ -105,7 +105,7 @@
 
 - **Decision**: 不是一般檔案、不是 JSON 物件或沒有歸屬標記時為 `conflict`，所有指令都不寫入。有歸屬標記但內容無效時為 `invalid`；維護者明確同意後才以 `reset` 備份並重建。
   `reset` 保留仍有效的排除項目、清空模型，並回報捨棄了幾項。
-- **Rationale**: FR-015 與原則 III。010 的 FR-011 會請維護者在設定檔損壞時重新執行本 skill，所以要有修復的途徑；默默遺失排除項目則會造成外傳。
+- **Rationale**: FR-015 與原則 III。011 的 FR-011 會請維護者在設定檔損壞時重新執行本 skill，所以要有修復的途徑；默默遺失排除項目則會造成外傳。
 
 ### D13 寫入前重新讀取，不加鎖
 
@@ -117,7 +117,7 @@
 - **Decision**: 不讀取工具的設定檔或憑證，環境變數原樣傳給工具。失敗時只回報輸出末段（最多 5 行、500 字元），含機密樣式的行先取代。模型名稱以格式與機密樣式檢查。設定檔不存工具的輸出。
 - **Rationale**: FR-013、SC-005。機密樣式載入相鄰的 `sdd_grill.py` 使用，與 sdd-drive 相同，不複製第三份。
 
-### D15 供 010 使用的介面
+### D15 供 011 使用的介面
 
 - **Decision**: 設定檔格式是正式介面；另提供不含副作用的 `load_config(home)` 與 `find_exclusion(config, root)`，讓 sdd-drive 以 `importlib` 載入。
 - **Rationale**: 排除的判斷與安全有關，只應有一份實作。本 spec 不修改 sdd-drive。

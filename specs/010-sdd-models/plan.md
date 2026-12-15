@@ -1,8 +1,8 @@
 # Implementation Plan: sdd-models 選擇並測試 sdd-drive 可用的模型
 
-**Branch**: `009-sdd-models` | **Date**: 2026-12-15 | **Spec**: [spec.md](./spec.md)
+**Branch**: `010-sdd-models` | **Date**: 2026-12-15 | **Spec**: [spec.md](./spec.md)
 
-**Input**: Feature specification from `/specs/009-sdd-models/spec.md`
+**Input**: Feature specification from `/specs/010-sdd-models/spec.md`
 
 ## Summary
 
@@ -10,7 +10,7 @@
 自己檢查結果，再把通過的寫入 `~/.claude/sdd-models.json`。`/sdd-models exclude` 與 `include` 管理只能用 Claude 的專案。
 
 對話寫在 SKILL.md，其餘由 `sdd_models.py` 執行。測試與寫入是同一個指令，沒有通過的模型無法進入設定檔。
-本 spec 不修改 `/sdd-drive`；它讀取設定檔屬於 spec 010。
+本 spec 不修改 `/sdd-drive`；它讀取設定檔屬於 spec 011。
 
 ## Technical Context
 
@@ -52,7 +52,7 @@
 ### Documentation (this feature)
 
 ```text
-specs/009-sdd-models/
+specs/010-sdd-models/
 ├── plan.md
 ├── research.md          # 查證紀錄 E1–E9、決策 D1–D15
 ├── data-model.md        # 設定檔、狀態、測試結果

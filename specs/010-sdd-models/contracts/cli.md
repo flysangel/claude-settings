@@ -72,7 +72,7 @@ uv run <skill>/scripts/sdd_models.py reset                                備份
 - `include --project` 可以指定已不存在的路徑，用來移除舊的項目。`exclude --project` 的路徑必須是存在的資料夾，否則為 `usage`。
 - `reset` 輸出 `{"backup": "...", "excluded": [...], "dropped_exclusions": 0}`。`excluded` 不是陣列、無法計數時，`dropped_exclusions` 為 `null`。
 
-## 供 sdd-drive（010）載入的函式
+## 供 sdd-drive（011）載入的函式
 
 載入腳本沒有副作用。
 

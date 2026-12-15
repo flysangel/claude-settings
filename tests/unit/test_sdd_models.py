@@ -1,6 +1,6 @@
 """Unit tests for home/skills/sdd-models/scripts/sdd_models.py.
 
-The contract is specs/009-sdd-models/contracts/cli.md and data-model.md. Home, project and tools are always
+The contract is specs/010-sdd-models/contracts/cli.md and data-model.md. Home, project and tools are always
 temporary or fake (fixtures/sdd_models/fake_tool.py): the real ~/.claude, agy and copilot are never used.
 """
 

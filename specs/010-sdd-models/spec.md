@@ -1,6 +1,6 @@
 # Feature Specification: sdd-models 選擇並測試 sdd-drive 可用的模型
 
-**Feature Branch**: `009-sdd-models`
+**Feature Branch**: `010-sdd-models`
 
 **Created**: 2026-12-15
 

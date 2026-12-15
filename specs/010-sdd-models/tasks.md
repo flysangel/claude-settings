@@ -1,11 +1,11 @@
 ---
 
-description: "009-sdd-models 的任務清單"
+description: "010-sdd-models 的任務清單"
 ---
 
 # Tasks: sdd-models 選擇並測試 sdd-drive 可用的模型
 
-**Input**: `/specs/009-sdd-models/` 的 plan.md、spec.md、research.md、data-model.md、contracts/cli.md、contracts/skill.md、quickstart.md
+**Input**: `/specs/010-sdd-models/` 的 plan.md、spec.md、research.md、data-model.md、contracts/cli.md、contracts/skill.md、quickstart.md
 
 **Tests**: plan.md 要求自動測試（pytest，以假的工具取代 `agy` 與 `copilot`），因此包含測試任務。
 
@@ -101,5 +101,5 @@ Polish：T020（README.md）可與 T017–T019 同時進行
 
 - 人工驗收（quickstart.md 第 1–8 項，需實際安裝並登入 `agy`／`copilot`，會用掉額度）由維護者進行，不列為任務；`agy` 與 `copilot` 的啟動參數若與實際不符，只需修改工具表（plan.md 風險 1）。
 - 推送後確認兩個平台 CI 的 `test` job 通過，由維護者處理。
-- 本 spec 不修改 `/sdd-drive`；讀取設定檔屬於 spec 010。
+- 本 spec 不修改 `/sdd-drive`；讀取設定檔屬於 spec 011。
 - 欄位約束的實作任務以 `data-model.md` 的 `Entity.field` 為準（見 T004）。
