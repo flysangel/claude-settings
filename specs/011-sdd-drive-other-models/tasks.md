@@ -60,8 +60,8 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 - [ ] T012 [US2] 在 `SD` 實作換手（D12、data-model.md「換手」）：`unavailable` 判定（`tool-missing`、`list-failed`、`unknown-model`、`no-start`、`exit-code`、`limit-text`、`no-work`、`not-allowed`）、同一 driver 內換下一個模型、最後以 `launch.fallback_model` 的 Claude 接手、換手理由由腳本產生、`models-invalid` 時停止、`watch` 往回包含 `handover`、driver 消失時 `finalize` 記為 `interrupted` 且下一步為 `run`（D15）
 - [ ] T013 [US2] 在 `SD` 實作給 Claude 的工作說明附加段（接手／修復，contracts/skill.md），沒有其他模型嘗試時內容與 009 完全相同
-- [ ] T014 [P] [US2] 在 `tests/unit/test_sdd_drive_external.py` 新增換手測試：D7 每一列、做到一半換手、已勾選任務不重做、失敗次數不變、全都不能用由 Claude 接手、執行途中設定檔變無效、停住的工具被終止
-- [ ] T015 [P] [US2] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3：`unavailable` 回報、`models-invalid` 與 `models-dependency` 處理、其他工具 `interrupted` 說明
+- [ ] T014 [US2] 在 `tests/unit/test_sdd_drive_external.py` 新增換手測試：D7 每一列、做到一半換手、已勾選任務不重做、失敗次數不變、全都不能用由 Claude 接手、執行途中設定檔變無效、停住的工具被終止
+- [ ] T015 [US2] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3：`unavailable` 回報、`models-invalid` 與 `models-dependency` 處理、其他工具 `interrupted` 說明
 
 ---
 
@@ -72,8 +72,8 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 **Independent Test**: 讓外部模型留下未完成任務，流程停止、後面的 spec 未開始；再次執行由 Claude 實作。
 
 - [ ] T016 [US3] 在 `SD` 實作做失敗停止與違規代碼（`no-change`、`worker-timeout`、`history-rewritten`、`tasks-changed`、`unexpected-files`、`commit-failed`、push 阻擋檢查 D11；未完成工作放獨立 commit、違規變更不還原），以及 spec 狀態的修復規則（`next.repair`、`next_phase: implement`、`state: failed`，data-model.md「spec 的狀態」）
-- [ ] T017 [P] [US3] 在 `tests/unit/test_sdd_drive_external.py` 新增做失敗測試：每個代碼、後面的 spec 未開始、沒有換手、測試不通過的修復、push 失敗、改 spec、改寫歷史、改紀錄
-- [ ] T018 [P] [US3] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3、Stage 4：其他工具 `failed`／`verify-failed` 的停止回報與新代碼說明、以 `next.repair` 說明下次由 Claude 修復
+- [ ] T017 [US3] 在 `tests/unit/test_sdd_drive_external.py` 新增做失敗測試：每個代碼、後面的 spec 未開始、沒有換手、測試不通過的修復、push 失敗、改 spec、改寫歷史、改紀錄
+- [ ] T018 [US3] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 3、Stage 4：其他工具 `failed`／`verify-failed` 的停止回報與新代碼說明、以 `next.repair` 說明下次由 Claude 修復
 
 ---
 
@@ -84,8 +84,8 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 **Independent Test**: 被排除或無設定檔時啟動其他模型次數為 0；設定檔損壞時不開任何子 session。
 
 - [ ] T019 [US4] 在 `SD` 完成 `next.external` 的不允許理由順序（`no-settings`、`no-models`、`excluded`、`project-unknown`、`failed-before`），並在每次啟動外部行程（含「列檔案」）前重新檢查，確保兩批之間才被排除也不啟動
-- [ ] T020 [P] [US4] 在 `tests/unit/test_sdd_drive_external.py` 新增測試：排除、專案無法辨識、兩批之間才排除、無設定檔（缺少 sdd-models 仍可執行，工作說明不變）、`invalid`／`conflict`／無法讀取時 `claude` 啟動 0 次
-- [ ] T021 [P] [US4] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 1 宣布與規則 8 第 1 條（不允許時用 Claude 並寫出 `next.external.reason`）
+- [ ] T020 [US4] 在 `tests/unit/test_sdd_drive_external.py` 新增測試：排除、專案無法辨識、兩批之間才排除、無設定檔（缺少 sdd-models 仍可執行，工作說明不變）、`invalid`／`conflict`／無法讀取時 `claude` 啟動 0 次
+- [ ] T021 [US4] 更新 `home/skills/sdd-drive/SKILL.md` 的 Stage 1 宣布與規則 8 第 1 條（不允許時用 Claude 並寫出 `next.external.reason`）
 
 ---
 
@@ -98,8 +98,8 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 - [ ] T022 [US5] 在 `SD` 實作挑選候選與「列檔案」（D3、D4）：標題界線、依序任務、相依、同檔案、檔案不明、`needs-files`；報告逐一驗證，不合格視為檔案不明
 - [ ] T023 [US5] 在 `SD` 實作用量查詢與上限（D6）：`agy usage --json`（60 秒、只讀 `id` 與 `remaining_fraction`）、依模型 id 開頭選 bucket、009 的 `batch_cap`、查不到或 `copilot` 時上限 2、每批前重新計算；批次紀錄寫入 `remaining_percent`、上限與各任務 `tool`／`model`／`code`
 - [ ] T024 [US5] 在 `SD` 實作同批同時啟動與整批檢查（D9）：一個失敗時等其他任務做完並保留完成者、不開始新任務；失敗與不能用同時發生以失敗為準；`head-moved`、`tasks-changed` 警告
-- [ ] T025 [P] [US5] 在 `tests/unit/test_sdd_drive_external.py` 新增平行測試：界限值、兩個 bucket、每種查不到、`copilot`、兩批之間用量改變、不呼叫 Claude 的探測、以時間重疊確認同時執行、同檔案不同時、一批中一個失敗、一批中模型變不能用
-- [ ] T026 [P] [US5] 更新 `home/skills/sdd-drive/SKILL.md` 的批次回報（`tool`、`code`、`remaining_percent` 說明、查不到時上限為 2）與 brief 內容規則
+- [ ] T025 [US5] 在 `tests/unit/test_sdd_drive_external.py` 新增平行測試：界限值、兩個 bucket、每種查不到、`copilot`、兩批之間用量改變、不呼叫 Claude 的探測、以時間重疊確認同時執行、同檔案不同時、一批中一個失敗、一批中模型變不能用
+- [ ] T026 [US5] 更新 `home/skills/sdd-drive/SKILL.md` 的批次回報（`tool`、`code`、`remaining_percent` 說明、查不到時上限為 2）與 brief 內容規則
 
 **Checkpoint**: 全部 user story 完成。
 
@@ -128,7 +128,7 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 ### Parallel Opportunities
 
 - T001 與 T002。
-- 同一階段內，`SD`、`SKILL.md`、`test_sdd_drive_external.py` 三個檔案各一項可同時（例如 T008 搭配 T009 與 T010 不同檔案；但同檔案者不可）。
+- 同一階段內，改不同檔案的任務可同時（例如 T008 搭配 T009 與 T010）；同檔案的任務（`SD`、SKILL.md、test_sdd_drive_external.py）不標 [P]，只有每個檔案第一次出現者（T009、T010）標 [P]。
 - T027–T031 改不同檔案，可同時。
 
 ## Implementation Strategy
