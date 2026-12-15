@@ -63,7 +63,7 @@ uv run sdd_rebuild.py clear
 |---|---|
 | `invalid` | 格式或規則不符；`path` 指出欄位，確認時 `errors: [{check, path, detail}]` |
 | `secret` | 內容疑似機密；只有 `path` |
-| `frozen` | 改動已確認的內容，或確認後使用 `--refresh-source` |
+| `frozen` | 改動已確認的內容、確認後使用 `--refresh-source`，或新專案已有這次產生的文件（不論是否已記錄）時退回 `deciding` |
 | `source` | 舊專案無法存取，無法取得快照或檢查新增的依據 |
 | `conflict`、`os-error` | 進度資料夾有不明檔案；無法寫入 |
 

@@ -146,6 +146,73 @@ def test_every_canonical_spec_is_readable_whatever_is_excluded(sdd_rebuild, tmp_
         assert shown.code == 0 and shown.out["from"] == "old"
 
 
+def link(path: Path, target: str) -> None:
+    """A relative symbolic link to a file; the test is skipped where the platform does not allow one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.symlink_to(Path(target))
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links cannot be created here")
+
+
+LINK_TARGETS = [
+    (".env", "secret"),
+    (".ssh/notes.txt", "secret"),
+    ("specs/001-alpha/plan.md", "planning"),
+    ("node_modules/x/index.js", "dependency"),
+    ("dist/out.js", "build"),
+    (".claude/settings.txt", "tooling"),
+    ("package-lock.json", "generated"),
+]
+
+
+@pytest.mark.parametrize("git", [False, True])
+@pytest.mark.parametrize("target,category", LINK_TARGETS)
+def test_a_link_is_judged_by_its_target_before_it_is_opened(sdd_rebuild, tmp_path, monkeypatch, git, target, category):
+    value = "plain" + "Value987"
+    old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC}, extra={target: f"{value}\n"})
+    link(old / "settings.txt", target)
+    link(old / "chained.txt", "settings.txt")
+    new = make_rebuild_new(tmp_path)
+    opened = []
+    real_open = open
+
+    def spy(file, *args, **kwargs):
+        opened.append(Path(file).name)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(sdd_rebuild, "open", spy, raising=False)
+    listed = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    paths = [f["path"] for f in listed.out["files"]]
+    assert "README.md" in paths and "settings.txt" not in paths and "chained.txt" not in paths
+    for path in ("settings.txt", "chained.txt"):
+        shown = run_rebuild(sdd_rebuild, new, "show", path, "--old", str(old))
+        assert shown.code == 1 and shown.out["reason"] == "not-readable" and shown.out["category"] == category
+        assert value not in shown.raw.decode()
+    assert "README.md" in opened and not {"settings.txt", "chained.txt"} & set(opened)
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_a_link_to_a_readable_file_stays_readable_and_one_to_outside_does_not(sdd_rebuild, tmp_path, git):
+    old = make_rebuild_old(tmp_path, git=git, extra={"src/a.py": "a\n"})
+    (tmp_path / "outside.txt").write_text("o\n")
+    link(old / "good.txt", "src/a.py")
+    link(old / "rules.txt", ".specify/memory/constitution.md")
+    link(old / "bad.txt", "../outside.txt")
+    new = make_rebuild_new(tmp_path)
+    paths = [f["path"] for f in run_rebuild(sdd_rebuild, new, "files", "--old", str(old)).out["files"]]
+    assert "good.txt" in paths and "rules.txt" in paths and "bad.txt" not in paths
+    assert run_rebuild(sdd_rebuild, new, "show", "good.txt", "--old", str(old)).out["text"] == "a\n"
+
+
+def test_a_link_to_a_file_git_ignores_is_ignored(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, git=True, extra={".gitignore": "private/\n", "private/n.txt": "n\n"})
+    link(old / "note.txt", "private/n.txt")
+    new = make_rebuild_new(tmp_path)
+    shown = run_rebuild(sdd_rebuild, new, "show", "note.txt", "--old", str(old))
+    assert shown.out["reason"] == "not-readable" and shown.out["category"] == "ignored"
+
+
 @pytest.mark.parametrize("git", [False, True])
 def test_no_command_writes_to_the_old_project(sdd_rebuild, tmp_path, git):
     old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC},

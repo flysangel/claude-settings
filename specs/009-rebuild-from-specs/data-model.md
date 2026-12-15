@@ -16,6 +16,7 @@
 
 `sha256` 以換行統一為 LF 後的內容計算。排除類別：`ignored`、`dependency`、`build`、`tooling`、`generated`、`secret`、`binary`、
 `large`、`planning`。正規文件不受範圍（scope）限制，永遠可讀；`.specify/` 內只有 constitution 可讀。
+符號連結除了自己的路徑，也以解析後目標的路徑套用同一組排除規則，且在開檔前判定；目標在專案外或被 git 忽略時為 `ignored`。
 
 ## Progress（schema 2）
 
@@ -123,4 +124,5 @@
 - `confirmed` 之後，`items`、`doubts`、`target` 的內容、`scope`、`language`、`constitution.action` 凍結；
   只有 `generation`、`reviewed` 可以往前，`spec_dir` 只由 `claim` 改變。例外：`target.governance` 可在後面新增
   經維護者同意保留的規則，其 `from` 為 `[]`（FR-015 的「先經維護者同意才保留」）。
-- 尚未產生任何文件時，可以退回 `deciding`；之後不行。
+- 尚未產生任何文件時，可以退回 `deciding`；之後不行。「已產生」包含尚未記錄在進度中的文件：constitution 與 `baseline` 不同，
+  或有尚未 `claim` 的新 spec 資料夾（含 `spec.md`）。

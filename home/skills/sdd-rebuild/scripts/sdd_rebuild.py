@@ -340,8 +340,30 @@ def is_planning(root: Path, path: str) -> bool:
     return (root / SPECS_DIR / parts[1] / "spec.md").is_file()
 
 
-def file_category(root: Path, path: str) -> tuple[str | None, int]:
-    """(category or None when readable, size) of one file; secret files are judged by name and never opened."""
+def link_category(root: Path, path: str, listed: set[str] | None) -> str | None:
+    """Why a symbolic link to a file is not readable, judged by where it really leads; nothing is opened.
+
+    listed holds the files git does not ignore, or is None without git.
+    """
+    real = os.path.realpath(root / path)
+    if not inside(root, real) or os.path.isdir(real):
+        return "ignored"
+    target = Path(real).relative_to(os.path.realpath(root)).as_posix()
+    category = excluded_category(target)
+    if category:
+        return category
+    if is_planning(root, target):
+        return "planning"
+    if listed is not None and target not in listed and target != CONSTITUTION_PATH:
+        return "ignored"
+    return None
+
+
+def file_category(root: Path, path: str, listed: set[str] | None = None) -> tuple[str | None, int]:
+    """(category or None when readable, size) of one file; secret files are judged by name and never opened.
+
+    A symbolic link is judged both by its own path and by the path it leads to.
+    """
     full = root / path
     if is_secret_path(path):
         return "secret", 0
@@ -351,9 +373,9 @@ def file_category(root: Path, path: str) -> tuple[str | None, int]:
     if is_planning(root, path):
         return "planning", 0
     if full.is_symlink():
-        target = os.path.realpath(full)
-        if not inside(root, target) or os.path.isdir(target):
-            return "ignored", 0
+        category = link_category(root, path, listed)
+        if category:
+            return category, 0
     try:
         size = full.stat().st_size
     except OSError:
@@ -385,6 +407,7 @@ class Scan:
         self.skipped: list[tuple[str, str]] = []
         listed = git_list(root, "--cached", "--others", "--exclude-standard") if is_git_repository(root) else None
         self.ignore_source = "none" if listed is None else "git"
+        self.listed = None if listed is None else set(listed)
         if listed is None:
             self._walk()
         else:
@@ -400,7 +423,7 @@ class Scan:
         self.skipped = [(category, path) for category, path in self.skipped if path not in self.readable]
 
     def _add_file(self, path: str) -> None:
-        category, size = file_category(self.root, path)
+        category, size = file_category(self.root, path, self.listed)
         if category is None:
             self.readable[path] = size
         else:
@@ -1406,13 +1429,21 @@ def frozen_part(target: dict) -> dict:
     return result
 
 
-def frozen_problem(progress: dict, previous: dict) -> str | None:
+def documents_generated(root: Path, previous: dict) -> bool:
+    """True when the new project already holds a document of this rebuild, recorded in the progress or not."""
+    if any(f["spec_dir"] for f in generated(previous)) or \
+            previous["generation"]["constitution"] not in ("pending", "not-needed"):
+        return True
+    baseline = previous["baseline"]
+    if baseline is not None and G().fingerprint(root)["constitution"] != baseline["constitution"]:
+        return True
+    return bool(candidates_of(root, previous)[0])
+
+
+def frozen_problem(root: Path, progress: dict, previous: dict) -> str | None:
     """The first field that a save of confirmed progress may not change, or None."""
     if progress["phase"] == "deciding":
-        if any(f["spec_dir"] for f in generated(previous)) or \
-                previous["generation"]["constitution"] not in ("pending", "not-needed"):
-            return "phase"
-        return None
+        return "phase" if documents_generated(root, previous) else None
     for key in ("language", "scope", "items", "doubts", "stage"):
         if progress[key] != previous[key]:
             return key
@@ -1482,10 +1513,10 @@ def command_save(io: Io, options: dict) -> int:
         if path_key(progress["old_project"]) != path_key(previous["old_project"]):
             error = Invalid("old_project", "must stay the old project of the saved progress")
             return io.fail(str(error), "invalid", path=error.path)
-        if options["refresh"] and (confirming or previous["phase"] == "confirmed" and frozen_problem(progress, previous)):
+        if options["refresh"] and (confirming or previous["phase"] == "confirmed" and frozen_problem(root, progress, previous)):
             return io.fail(FROZEN.format("the snapshot (--refresh-source works only before the confirmation)"), "frozen")
         if previous["phase"] == "confirmed":
-            field = frozen_problem(progress, previous)
+            field = frozen_problem(root, progress, previous)
             if field is not None:
                 return io.fail(FROZEN.format(field), "frozen", path=field)
     before = {f["id"]: f["spec_dir"] for f in previous["target"]["features"]} if previous else {}

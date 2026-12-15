@@ -529,6 +529,36 @@ def test_confirmed_summary_is_frozen_but_can_go_back_before_generation(sdd_rebui
     assert save(sdd_rebuild, new, confirmed(progress)).out["reason"] == "frozen"
 
 
+@pytest.mark.parametrize("document", ["constitution", "spec"])
+def test_cannot_go_back_once_a_document_exists_even_if_not_recorded(sdd_rebuild, pair, document):
+    old, new = pair
+    progress = start(sdd_rebuild, old, new)
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    if document == "constitution":
+        simulate_constitution(new)
+    else:
+        folder = simulate_specify(new, "alpha")
+    before = tree_snapshot(new, ())
+    for flags in ((), ("--refresh-source",)):
+        back = save(sdd_rebuild, new, progress, *flags)
+        assert back.code == 1 and back.out["reason"] == "frozen"
+    assert tree_snapshot(new, ()) == before
+    if document == "spec":
+        claimed = run_rebuild(sdd_rebuild, new, "claim", "001-alpha")
+        assert claimed.code == 0 and claimed.out["spec_dir"] == folder
+
+
+def test_documents_and_folders_from_before_confirming_do_not_block_going_back(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs=SPECS)
+    new = make_rebuild_new(tmp_path, constitution=WRITTEN_CONSTITUTION, specs={"010-existing": "# e\n"})
+    write_tree(new, {"specs/011-notes/notes.md": "# n\n"})
+    progress = keep_all_progress(old, ["001-alpha", "002-beta", "003-gamma"])
+    progress["constitution"]["action"] = "amend"
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    back = save(sdd_rebuild, new, progress)
+    assert back.code == 0 and back.out["phase"] == "deciding"
+
+
 def test_late_governance_rules_may_be_appended_with_no_source(sdd_rebuild, pair):
     old, new = pair
     progress = start(sdd_rebuild, old, new)

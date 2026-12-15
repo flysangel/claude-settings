@@ -198,6 +198,11 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
     以 `invalid` 回報並指出 `target.governance[n].from`，沿用 T046 的 reason，不新增 reason。
   - T055：`Scan` 直接採用 `read_documents` 的結果，讓「正規文件」只有一處判定（R2）；同資料夾的其他檔案仍照原規則排除。
   - T051：`evidence` 不交給 `speckit-specify`，因為 spec 不得附舊專案的檔案路徑；修改或疑點結論與舊文字不同時，以前者為準。
+- 實作決定（T056–T057）：
+  - T056：類別回報目標的排除類別（例如 `secret`），讓維護者知道原因。有 git 時目標必須在 `git ls-files` 的清單中，
+    否則連結可繞過 gitignore；constitution 依 R2 例外。連結指向一般可讀檔案時仍可讀。
+  - T057：只看含 `spec.md` 的新資料夾（與 `claim` 的候選相同）。沒有 `spec.md` 的資料夾不會記進 `baseline`，
+    之後仍可 `claim`；若也拒絕，確認前就存在的空資料夾會讓進度永遠無法退回。
 
 ---
 
@@ -223,5 +228,5 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 ## Phase 10: Convergence
 
-- [ ] T056 CRITICAL：在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `file_category` 讓符號連結除了自己的路徑，也以解析後目標在舊專案內的相對路徑套用全部排除規則（機密檔名與機密資料夾、`planning`、相依套件、建置產物、`tooling` 等），且在開檔前判定；目前只檢查目標是否在專案內，`settings.txt -> .env` 會被 `files` 列為可讀、`show` 會開啟並印出未遮蔽的內容，指向 `specs/<名稱>/plan.md` 或 `node_modules/` 內檔案的連結也可讀。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試（有 git 與沒有 git；平台無法建立符號連結時略過） per FR-009、FR-008、FR-016、Constitution V (contradicts)
-- [ ] T057 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `frozen_problem` 讓 `confirmed` 退回 `deciding` 時也比對新專案的實際檔案與 `baseline`：constitution 已改變，或已有尚未 `claim` 的新 spec 資料夾時，以 `frozen` 拒絕；目前只看 `spec_dir` 與 `generation.constitution`，文件已產生但尚未記錄時仍可退回，再次確認會把它們記進新的 `baseline`，該 spec 因此無法 `claim` 而會重複產生。在 `tests/unit/test_sdd_rebuild.py` 加入測試 per FR-022、data-model.md 狀態轉換 (partial)
+- [x] T056 CRITICAL：在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `file_category` 讓符號連結除了自己的路徑，也以解析後目標在舊專案內的相對路徑套用全部排除規則（機密檔名與機密資料夾、`planning`、相依套件、建置產物、`tooling` 等），且在開檔前判定；目前只檢查目標是否在專案內，`settings.txt -> .env` 會被 `files` 列為可讀、`show` 會開啟並印出未遮蔽的內容，指向 `specs/<名稱>/plan.md` 或 `node_modules/` 內檔案的連結也可讀。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試（有 git 與沒有 git；平台無法建立符號連結時略過） per FR-009、FR-008、FR-016、Constitution V (contradicts)
+- [x] T057 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `frozen_problem` 讓 `confirmed` 退回 `deciding` 時也比對新專案的實際檔案與 `baseline`：constitution 已改變，或已有尚未 `claim` 的新 spec 資料夾時，以 `frozen` 拒絕；目前只看 `spec_dir` 與 `generation.constitution`，文件已產生但尚未記錄時仍可退回，再次確認會把它們記進新的 `baseline`，該 spec 因此無法 `claim` 而會重複產生。在 `tests/unit/test_sdd_rebuild.py` 加入測試 per FR-022、data-model.md 狀態轉換 (partial)
