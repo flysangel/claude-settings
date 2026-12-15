@@ -37,10 +37,10 @@ SKILL.md、README、假工具與內容檢查測試各自是不同檔案，可平
 
 **Independent Test**: 以假工具挑選一個能用與一個不存在的模型，設定檔只含能用的，並回報 `unknown-model`。
 
-- [ ] T007 [US1] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `check` 的 `tools`：固定列出 `agy`、`copilot`、`claude`；`agy models` 與 `copilot help config` 各 60 秒限制、清單解析失敗填 `models_error`；`claude` 不可挑選、`selectable_found`（D3、D4、D7）
-- [ ] T008 [US1] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `apply`：參數驗證（重複、超過 10 個、`claude`、名稱格式，`usage`）、暫存資料夾測試（修改 `note.txt`、執行 `proof.py`）、依序判定 `code`（data-model.md `測試結果`）、300 秒逾時並終止行程樹（Windows 與 POSIX 各自處理）、`unknown-model` 先以清單擋下、結果輸出 `results`（D2、D5、D6、D7、D8）
-- [ ] T009 [US1] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `apply` 的寫入：測試完重新讀取設定檔，至少一個通過才以通過者取代 `models`（保留順序與 `excluded`）；`all-failed` 不改檔且 `absent` 時不建立；寫入前遇 `conflict`／`invalid` 以該 `reason` 結束（D2、D13）
-- [ ] T010 [US1] 在 `tests/unit/test_sdd_models.py` 加入 `check` 與 `apply` 測試：工具找到／沒找到／清單解析失敗、每一種 `code`、模型謊稱完成、部分通過、全部失敗、測試中被終止、順序保留、專案資料夾不變
+- [X] T007 [US1] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `check` 的 `tools`：固定列出 `agy`、`copilot`、`claude`；`agy models` 與 `copilot help config` 各 60 秒限制、清單解析失敗填 `models_error`；`claude` 不可挑選、`selectable_found`（D3、D4、D7）
+- [X] T008 [US1] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `apply`：參數驗證（重複、超過 10 個、`claude`、名稱格式，`usage`）、暫存資料夾測試（修改 `note.txt`、執行 `proof.py`）、依序判定 `code`（data-model.md `測試結果`）、300 秒逾時並終止行程樹（Windows 與 POSIX 各自處理）、`unknown-model` 先以清單擋下、結果輸出 `results`（D2、D5、D6、D7、D8）
+- [X] T009 [US1] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `apply` 的寫入：測試完重新讀取設定檔，至少一個通過才以通過者取代 `models`（保留順序與 `excluded`）；`all-failed` 不改檔且 `absent` 時不建立；寫入前遇 `conflict`／`invalid` 以該 `reason` 結束（D2、D13）
+- [X] T010 [US1] 在 `tests/unit/test_sdd_models.py` 加入 `check` 與 `apply` 測試：工具找到／沒找到／清單解析失敗、每一種 `code`、模型謊稱完成、部分通過、全部失敗、測試中被終止、順序保留、專案資料夾不變
 - [ ] T011 [P] [US1] 寫 `home/skills/sdd-models/SKILL.md`（英文，frontmatter 與流程 1–5 依 contracts/skill.md，含外傳與額度說明）
 - [ ] T012 [P] [US1] 寫 `home/skills/sdd-models/README.md`（繁體中文：用法、設定檔位置、前置需求、外傳與額度的說明）
 - [ ] T013 [P] [US1] 在 `tests/unit/test_sdd_models_skill.py` 寫 SKILL.md 與 README 的內容檢查：frontmatter、通則、流程順序、語言、無機器專屬路徑與憑證（FR-001、FR-006、FR-010、FR-013、FR-014、FR-017）

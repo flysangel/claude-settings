@@ -17,13 +17,19 @@ Run it from the project. Output is one JSON object on stdout. Nothing runs when 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
 import re
+import secrets
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -44,11 +50,45 @@ CONFIG_KEYS = ("tool", "schema", "updated_at", "models", "excluded")
 MODEL_KEYS = ("tool", "model", "tested_at")
 EXCLUDED_KEYS = ("path", "root_commit", "added_at")
 SELECTABLE = ("agy", "copilot")
+ALL_TOOLS = (*SELECTABLE, "claude")  # claude is only listed: it is always sdd-drive's last resort
+
+# Short and free of characters cmd.exe changes (copilot is a .cmd on Windows); the work itself is in TASK.md.
+PROMPT = "Read TASK.md in the current directory and do exactly what it says."
+LIST_ARGS = {"agy": ("models",), "copilot": ("help", "config")}
 
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 TIME_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
+COPILOT_SETTING = re.compile(r"\s*`[^`]+`:")
+COPILOT_VALUE = re.compile(r'\s*- "([^"]+)"\s*')
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.DOTALL)
+TAIL_BYTES = 65536
+TAIL_LINES = 5
+TAIL_CHARS = 500
+
+NOTE_BEFORE = "sdd-models test note\nstatus: pending\nowner: nobody\n"
+NOTE_AFTER = NOTE_BEFORE.replace("pending", "done")
+TASK = """# Task
+
+Work only in the folder that contains this file.
+
+1. Edit note.txt: change the line `status: pending` to `status: done`. Change nothing else in it.
+2. After that edit, run this command in this folder: `uv run --no-project proof.py`
+   It creates proof.txt. Do not write proof.txt yourself and do not change proof.py.
+
+Then stop.
+"""
+PROOF = """import hashlib
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+note = (here / "note.txt").read_bytes().decode("utf-8").replace("\\r\\n", "\\n").rstrip("\\n")
+(here / "proof.txt").write_bytes(hashlib.sha256(("{nonce}" + note).encode("utf-8")).hexdigest().encode("ascii"))
+"""
+
+SECRET_LINE = "(line not shown: looks like a secret)"
 SECRET_TEXT = "(not shown: looks like a secret)"
 WINDOWS = os.name == "nt"
 NO_WINDOW = 0x08000000
@@ -64,6 +104,7 @@ MESSAGES = {
     "dependency": "sdd-models needs the sdd-grill skill installed next to it",
     "conflict": "the settings path holds something sdd-models did not create; nothing was written",
     "invalid": "the settings file is not valid; reset backs it up and rebuilds it",
+    "all-failed": "no model passed; the settings were not changed",
     "project-unknown": "could not tell which project this is because git is missing or failed; nothing was changed",
     "os-error": "could not read or write: {}",
 }
@@ -351,16 +392,240 @@ def find_exclusion(config: dict, root: Path) -> dict | None:
     return match_exclusion(config, project_identity(root))
 
 
+# ---------------------------------------------------------------------- tools
+
+
+def find_tools() -> dict[str, list[str] | None]:
+    """The command of every tool, None when it is not on PATH.
+
+    A relative result is not used: on Windows the search starts in the current folder, which is the project.
+    """
+    found = {name: shutil.which(name) for name in ALL_TOOLS}
+    return {name: [path] if path and os.path.isabs(path) else None for name, path in found.items()}
+
+
+def kill_tree(process: subprocess.Popen) -> None:
+    """End process and everything it started."""
+    try:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=30, creationflags=NO_WINDOW)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        process.kill()
+        process.wait(timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def run_tool(args: list[str], cwd: Path, output: Path, seconds: float) -> int | None:
+    """Run a tool with its output in a file; its exit code, or None after the time limit. OSError: not started.
+
+    A file, not a pipe: a process the tool leaves behind cannot keep this script waiting.
+    """
+    options = {"creationflags": NO_WINDOW} if WINDOWS else {"start_new_session": True}
+    with open(output, "wb") as handle:
+        process = subprocess.Popen(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT,
+                                   **options)
+    try:
+        return process.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        kill_tree(process)
+        return None
+    except BaseException:
+        kill_tree(process)
+        raise
+
+
+def parse_models(tool: str, text: str) -> list[dict]:
+    """[{"id", "name"}] from `agy models` or `copilot help config`, without names that could not be chosen."""
+    pairs = []
+    if tool == "agy":
+        pairs = [line.split("\t", 1) for line in text.splitlines() if "\t" in line]
+    else:
+        inside = False
+        for line in text.splitlines():
+            if COPILOT_SETTING.match(line):
+                inside = line.strip().startswith("`model`:")
+            elif inside and (match := COPILOT_VALUE.fullmatch(line)):
+                pairs.append([match.group(1), match.group(1)])
+    models = {}
+    for name, shown in pairs:
+        if model_name_ok(name.strip()):
+            models.setdefault(name.strip(), shown.strip())
+    return [{"id": name, "name": shown} for name, shown in models.items()]
+
+
+def list_models(tool: str, command: list[str], seconds: float) -> tuple[list[dict], str | None]:
+    """(models, None), or ([], why the list is missing). Calls no model."""
+    with tempfile.TemporaryDirectory(prefix="sdd-models-", ignore_cleanup_errors=True) as folder:
+        output = Path(folder) / "output.txt"
+        try:
+            code = run_tool([*command, *LIST_ARGS[tool]], Path(folder), output, seconds)
+        except OSError:
+            return [], f"{tool} could not be started"
+        text = ANSI.sub("", output.read_bytes().decode("utf-8", "replace"))
+    if code is None:
+        return [], f"{tool} did not list its models in time"
+    if code != 0:
+        return [], f"{tool} could not list its models; it may not be signed in, or there is no network"
+    models = parse_models(tool, text)
+    return models, None if models else f"no models were found in the output of {tool}"
+
+
+def tool_row(io: Io, name: str) -> dict:
+    command = io.tools.get(name)
+    models, error = [], None
+    if command and name in SELECTABLE:
+        models, error = list_models(name, command, io.list_seconds)
+    return {"name": name, "found": bool(command), "selectable": name in SELECTABLE, "models": models,
+            "models_error": error}
+
+
+# ----------------------------------------------------------------- model test
+
+
+def model_args(tool: str, command: list[str], model: str, folder: Path) -> list[str]:
+    if tool == "agy":
+        return [*command, "--model", model, "--add-dir", str(folder), "--dangerously-skip-permissions",
+                "--print", PROMPT]
+    return [*command, "--model", model, "--allow-all-tools", "--no-ask-user", "--no-custom-instructions",
+            "--disable-builtin-mcps", "--no-auto-update", "--no-color", "--silent", "--prompt", PROMPT]
+
+
+def output_tail(path: Path) -> str:
+    """The last lines of a tool's output, without secrets, colours and control characters."""
+    with open(path, "rb") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, size - TAIL_BYTES))
+        data = handle.read()
+    if size > TAIL_BYTES:
+        data = data.partition(b"\n")[2]  # a line cut in the middle could hide a secret
+    text = ANSI.sub("", data.decode("utf-8", "replace")).replace("\r\n", "\n").replace("\r", "\n")
+    text = PRIVATE_KEY.sub(SECRET_LINE, text)
+    text = "".join(char for char in text if char == "\n" or char == "\t" or char.isprintable())
+    lines = [line.rstrip() for line in text.split("\n") if line.strip()]
+    return "\n".join(SECRET_LINE if secret(line) else line for line in lines[-TAIL_LINES:])[-TAIL_CHARS:]
+
+
+def same_text(path: Path, expected: str) -> bool:
+    """Whether path holds expected, ignoring the kind of line endings and those at the end of the file."""
+    try:
+        if path.is_symlink() or path.stat().st_size > 10 * len(expected) + 1000:
+            return False
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, ValueError):
+        return False
+    return text.replace("\r\n", "\n").rstrip("\n") == expected.rstrip("\n")
+
+
+def judge(work: Path, nonce: str) -> str | None:
+    """None when the files prove the work was done, whatever the model said; otherwise the failure code."""
+    if not same_text(work / "note.txt", NOTE_AFTER):
+        return "file-not-edited"
+    expected = hashlib.sha256((nonce + NOTE_AFTER.rstrip("\n")).encode("utf-8")).hexdigest()
+    if not same_text(work / "proof.py", PROOF.format(nonce=nonce)) or not same_text(work / "proof.txt", expected):
+        return "command-not-run"
+    return None
+
+
+def try_model(tool: str, command: list[str], model: str, seconds: float) -> tuple[str | None, str | None]:
+    """Let the model do the small task in a new temporary folder: (failure code or None, output tail or None)."""
+    with tempfile.TemporaryDirectory(prefix="sdd-models-", ignore_cleanup_errors=True) as name:
+        folder = Path(os.path.realpath(name))
+        work, output, nonce = folder / "work", folder / "output.txt", secrets.token_hex(16)
+        work.mkdir()
+        for file, text in (("TASK.md", TASK), ("note.txt", NOTE_BEFORE), ("proof.py", PROOF.format(nonce=nonce))):
+            (work / file).write_bytes(text.encode("utf-8"))
+        try:
+            code = run_tool(model_args(tool, command, model, work), work, output, seconds)
+        except OSError:
+            return "launch-failed", None
+        failure = "timeout" if code is None else "exit-code" if code != 0 else judge(work, nonce)
+        return failure, output_tail(output) if failure else None
+
+
+def run_tests(io: Io, chosen: list[tuple[str, str]], results: list[dict], passed: list[dict]) -> None:
+    """Test the chosen models in order; results and passed are filled as it goes."""
+    lists: dict[str, tuple[list[dict], str | None]] = {}
+    for tool, model in chosen:
+        started = time.monotonic()
+        command, tail = io.tools.get(tool), None
+        if not command:
+            code = "tool-missing"
+        else:
+            if tool not in lists:
+                lists[tool] = list_models(tool, command, io.list_seconds)
+            models, error = lists[tool]
+            # A tool may silently use its default model for a name it does not know, so the list decides first.
+            # copilot's list is read from its help text; without one its models are tested all the same.
+            if error and tool == "agy":
+                code = "list-failed"
+            elif not error and model not in [item["id"] for item in models]:
+                code = "unknown-model"
+            else:
+                code, tail = try_model(tool, command, model, io.test_seconds)
+        results.append({"tool": tool, "model": model, "passed": code is None, "code": code, "output_tail": tail,
+                        "seconds": int(time.monotonic() - started)})
+        if code is None:
+            passed.append({"tool": tool, "model": model, "tested_at": utc_now()})
+
+
 # ------------------------------------------------------------------- commands
 
 
 def command_check(io: Io, options: argparse.Namespace) -> int:
     state, config = load_config(io.home)
     shown = config or {"updated_at": None, "models": [], "excluded": []}
+    with ThreadPoolExecutor() as pool:
+        tools = list(pool.map(lambda name: tool_row(io, name), ALL_TOOLS))
     return io.emit({
         "config": {"state": state, "path": str(config_path(io.home)),
                    **{key: shown[key] for key in ("updated_at", "models", "excluded")}},
+        "tools": tools,
+        "selectable_found": sum(row["found"] and row["selectable"] for row in tools),
     })
+
+
+def parse_chosen(values: list[str]) -> list[tuple[str, str]]:
+    chosen = []
+    for number, value in enumerate(values, 1):
+        tool, _, model = value.partition("/")
+        if tool not in SELECTABLE:
+            raise Usage(f"model {number}: the tool must be one of {', '.join(SELECTABLE)}")
+        if not model_name_ok(model):
+            raise Usage(f"model {number}: the model name has characters that are not allowed")
+        chosen.append((tool, model))
+    if len(chosen) > MAX_MODELS:
+        raise Usage(f"at most {MAX_MODELS} models")
+    if not unique(chosen):
+        raise Usage("the same model was given twice")
+    return chosen
+
+
+def command_apply(io: Io, options: argparse.Namespace) -> int:
+    chosen = parse_chosen(options.model)
+    writable_config(io.home)
+    results: list[dict] = []
+    passed: list[dict] = []
+    saved: list[dict] = []
+    try:
+        run_tests(io, chosen, results, passed)
+        # Read again: the tests take minutes and another session may have changed the exclusions.
+        config = writable_config(io.home)
+        saved = config["models"]
+        if not passed:
+            raise Failure("all-failed")
+        write_config(io.home, passed, config["excluded"])
+    except Failure as error:
+        error.fields.update(results=results, written=False, models=saved)
+        raise
+    except OSError as error:
+        raise Failure("os-error", error.strerror or error, results=results, written=False, models=saved) from None
+    return io.emit({"results": results, "written": True, "models": passed})
 
 
 # ----------------------------------------------------------------------- main
@@ -385,7 +650,7 @@ def build_parser() -> Parser:
     return parser
 
 
-HANDLERS = {"check": command_check}
+HANDLERS = {"check": command_check, "apply": command_apply}
 
 
 def main(argv: list[str] | None = None, home: Path | None = None, cwd: Path | None = None,
@@ -393,7 +658,7 @@ def main(argv: list[str] | None = None, home: Path | None = None, cwd: Path | No
          list_seconds: float = LIST_SECONDS, stdout=None, stderr=None) -> int:
     """The keyword arguments replace the real home, folder, tools and time limits in tests."""
     io = Io(Path(home) if home is not None else Path.home(), Path(cwd if cwd is not None else "."),
-            tools or {}, test_seconds, list_seconds,
+            tools if tools is not None else find_tools(), test_seconds, list_seconds,
             stdout if stdout is not None else sys.stdout.buffer,
             stderr if stderr is not None else sys.stderr.buffer)
     try:
@@ -412,4 +677,6 @@ def main(argv: list[str] | None = None, home: Path | None = None, cwd: Path | No
 
 
 if __name__ == "__main__":
+    # Leave through the normal way out, so a running tool is ended and the temporary folder is removed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(EXIT_FAILED))
     sys.exit(main())

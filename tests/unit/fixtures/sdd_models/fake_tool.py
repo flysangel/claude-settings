@@ -7,10 +7,11 @@ Environment:
         "list"    how the listing answers: "ok" (default), "fail", "garbage", "hang"
         "models"  {model: behaviour}; other models behave "ok". Behaviours: ok, crlf, lie, no-command,
                   wrong-order, fake-proof, tamper, fail, login, hang
+        "fill"    print this many x characters as one line first (too long for "output" in a variable)
         "output"  text printed to stdout by every model run before acting
         "before"  {path: text} files written at the start of a model run
     SDD_MODELS_FAKE_LOG  file that receives one JSON line per call: {"tool", "argv", "cwd"}
-    SDD_MODELS_FAKE_CHILD  file the child of the "hang" behaviour creates after 2 seconds
+    SDD_MODELS_FAKE_CHILD  file the child of the "hang" behaviour creates after 4 seconds
 """
 
 from __future__ import annotations
@@ -132,7 +133,7 @@ def run_model(behaviour: str) -> None:
             print(f"Login step {number}")
         sys.exit(1)
     elif behaviour == "hang":
-        code = ("import os, time\ntime.sleep(2)\nname = os.environ.get('SDD_MODELS_FAKE_CHILD')\n"
+        code = ("import os, time\ntime.sleep(4)\nname = os.environ.get('SDD_MODELS_FAKE_CHILD')\n"
                 "if name:\n    open(name, 'w').close()\ntime.sleep(60)\n")
         subprocess.Popen([sys.executable, "-c", code])
         time.sleep(60)
@@ -162,6 +163,8 @@ def main() -> None:
             sys.stdout.write(COPILOT_HELP)
         return
     model = validate(tool, args)
+    if config.get("fill"):
+        print("x" * config["fill"], flush=True)
     if config.get("output"):
         print(config["output"], flush=True)
     for name, text in (config.get("before") or {}).items():

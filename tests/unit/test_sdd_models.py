@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -316,3 +317,240 @@ def test_project_that_git_cannot_read_is_unknown_not_allowed(machine, monkeypatc
     monkeypatch.setenv("PATH", str(machine.tmp / "nothing"))
     with pytest.raises(machine.module.ProjectUnknown):
         machine.module.find_exclusion(settings(), repo)
+
+
+# --------------------------------------------------------------------- check
+
+
+def test_check_lists_the_three_tools_in_order(machine):
+    result = machine.run("check")
+
+    assert result.code == 0
+    agy, copilot, claude = result.json["tools"]
+    assert agy == {"name": "agy", "found": True, "selectable": True, "models_error": None, "models": [
+        {"id": "agy-good", "name": "Agy Good"}, {"id": "agy-other", "name": "Agy Other"},
+        {"id": "agy-bad", "name": "Agy Bad"}]}
+    assert copilot["found"] and copilot["models_error"] is None
+    assert [m["id"] for m in copilot["models"]] == ["cop-good", "cop-other", "cop-bad"]
+    assert claude == {"name": "claude", "found": False, "selectable": False, "models": [], "models_error": None}
+    assert result.json["selectable_found"] == 2
+    assert machine.model_runs() == [] and not machine.config.exists()
+
+
+def test_check_without_other_tools_counts_none(machine):
+    result = machine.run("check", tools={"agy": None, "copilot": None, "claude": ["claude-is-never-started"]})
+
+    assert result.code == 0 and result.json["selectable_found"] == 0
+    assert [(t["name"], t["found"]) for t in result.json["tools"]] == [
+        ("agy", False), ("copilot", False), ("claude", True)]
+    assert machine.calls() == []
+
+
+@pytest.mark.parametrize("listing", ["fail", "garbage", "hang"])
+def test_check_survives_a_missing_model_list(machine, listing):
+    machine.fake(list=listing)
+
+    result = machine.run("check", list_seconds=1.5 if listing == "hang" else 60)
+
+    assert result.code == 0 and result.json["selectable_found"] == 2
+    for row in result.json["tools"][:2]:
+        assert row["found"] and row["models"] == [] and row["models_error"]
+
+
+def test_check_with_a_tool_that_does_not_start(machine):
+    missing = [str(machine.tmp / "gone")]
+
+    row = machine.run("check", tools={"agy": missing}).json["tools"][0]
+
+    assert row["found"] and row["models"] == [] and "could not be started" in row["models_error"]
+
+
+def test_tools_are_found_on_path_but_not_in_the_current_folder(machine, monkeypatch):
+    fake_tool = load(FAKE_TOOL, "fake_tool_for_path")
+    folder = machine.tmp / "bin with space"
+    folder.mkdir()
+    fake_tool.write_wrapper(folder, "agy")
+    fake_tool.write_wrapper(folder, "copilot")
+    fake_tool.write_wrapper(machine.project, "claude")
+    monkeypatch.chdir(machine.project)
+    monkeypatch.setenv("PATH", str(folder) + os.pathsep + ".")
+
+    found = machine.module.find_tools()
+
+    assert found["claude"] is None
+    assert Path(found["agy"][0]).parent == folder and Path(found["copilot"][0]).parent == folder
+
+
+# --------------------------------------------------------------------- apply
+
+
+def results(result: Result) -> list[tuple]:
+    return [(r["model"], r["passed"], r["code"]) for r in result.json["results"]]
+
+
+def test_apply_tests_in_order_and_saves_the_models_that_pass(machine):
+    machine.fake(models={"agy-bad": "fail"})
+    before = tree_snapshot(machine.project)
+
+    result = machine.run("apply", "--model", "copilot/cop-good", "--model", "agy/agy-bad", "--model", "agy/nope",
+                         "--model", "agy/agy-good")
+
+    assert result.code == 0 and result.json["written"] is True
+    assert results(result) == [("cop-good", True, None), ("agy-bad", False, "exit-code"),
+                               ("nope", False, "unknown-model"), ("agy-good", True, None)]
+    saved = machine.read()
+    assert [(m["tool"], m["model"]) for m in saved["models"]] == [("copilot", "cop-good"), ("agy", "agy-good")]
+    assert saved["models"] == result.json["models"] and saved["excluded"] == []
+    assert machine.module.load_config(machine.home)[0] == "valid"
+    assert machine.model_runs() == ["cop-good", "agy-bad", "agy-good"]
+    assert tree_snapshot(machine.project) == before
+    for call in machine.calls():
+        assert not os.path.exists(call["cwd"])
+        assert Path(call["cwd"]) != machine.project
+    passed, failed, unknown, _ = result.json["results"]
+    assert passed["output_tail"] is None and unknown["output_tail"] is None
+    assert failed["output_tail"] == "cannot do it"
+    assert all(type(r["seconds"]) is int for r in result.json["results"])
+
+
+def test_apply_works_through_a_command_file_on_path(machine, monkeypatch):
+    """On Windows the tools are .cmd files, so the arguments pass through cmd.exe."""
+    fake_tool = load(FAKE_TOOL, "fake_tool_for_command_file")
+    folder = machine.tmp / "bin with space"
+    folder.mkdir()
+    tools = {name: [str(fake_tool.write_wrapper(folder, name))] for name in ("agy", "copilot")}
+
+    result = machine.run("apply", "--model", "agy/agy-good", "--model", "copilot/cop-good", tools=tools)
+
+    assert results(result) == [("agy-good", True, None), ("cop-good", True, None)]
+
+
+@pytest.mark.parametrize(("behaviour", "code"), [
+    ("crlf", None),
+    ("lie", "file-not-edited"),
+    ("no-command", "command-not-run"),
+    ("wrong-order", "command-not-run"),
+    ("fake-proof", "command-not-run"),
+    ("tamper", "command-not-run"),
+    ("fail", "exit-code"),
+])
+def test_the_files_decide_not_what_the_model_says(machine, behaviour, code):
+    machine.fake(models={"agy-good": behaviour})
+
+    result = machine.run("apply", "--model", "agy/agy-good")
+
+    assert results(result) == [("agy-good", code is None, code)]
+    assert machine.config.exists() is (code is None)
+    if code:
+        assert result.code == 1 and result.json["reason"] == "all-failed"
+        assert result.json["written"] is False and result.json["models"] == []
+
+
+def test_all_failed_leaves_the_settings_unchanged(machine):
+    raw = machine.write(settings([model("agy-other")], [exclusion(machine.project)]))
+    machine.fake(models={"agy-good": "login"})
+
+    result = machine.run("apply", "--model", "agy/agy-good")
+
+    assert result.code == 1 and result.json["reason"] == "all-failed"
+    assert result.json["models"] == [model("agy-other")]
+    assert result.json["results"][0]["output_tail"] == "\n".join(f"Login step {n}" for n in range(1, 6))
+    assert machine.config.read_bytes() == raw
+
+
+def test_timeout_ends_the_tool_and_everything_it_started(machine, monkeypatch):
+    marker = machine.tmp / "child-was-alive"
+    monkeypatch.setenv("SDD_MODELS_FAKE_CHILD", str(marker))
+    machine.fake(models={"agy-good": "hang"}, output="waiting for sign in")
+
+    result = machine.run("apply", "--model", "agy/agy-good", test_seconds=2.5)
+
+    assert results(result) == [("agy-good", False, "timeout")]
+    assert result.json["results"][0]["output_tail"] == "waiting for sign in"
+    time.sleep(4.5)
+    assert not marker.exists()
+
+
+def test_tool_missing_and_launch_failed(machine):
+    result = machine.run("apply", "--model", "agy/agy-good", tools={"agy": None})
+    assert results(result) == [("agy-good", False, "tool-missing")]
+
+    result = machine.run("apply", "--model", "copilot/cop-good", tools={"copilot": [str(machine.tmp / "gone")]})
+    assert results(result) == [("cop-good", False, "launch-failed")]
+    assert result.json["results"][0]["output_tail"] is None
+    assert not machine.config.exists()
+
+
+def test_without_a_list_agy_fails_and_copilot_is_tested(machine):
+    machine.fake(list="garbage")
+
+    result = machine.run("apply", "--model", "agy/agy-good", "--model", "copilot/not-in-help")
+
+    assert results(result) == [("agy-good", False, "list-failed"), ("not-in-help", True, None)]
+
+
+@pytest.mark.parametrize("models", [
+    ["agy-good"], ["claude/opus"], ["other/x"], ["agy/"], ["agy/-flag"], ["agy/a b"], ["agy/a\n"], ["agy/a&b"],
+    ["agy/" + "a" * 129], ["agy/" + SECRET_VALUE], ["agy/agy-good", "agy/agy-good"], [f"agy/m{n}" for n in range(11)],
+])
+def test_apply_rejects_wrong_models_before_starting_anything(machine, models):
+    args = [part for name in models for part in ("--model", name)]
+
+    result = machine.run("apply", *args)
+
+    assert result.code == 1 and result.json["reason"] == "usage" and "results" not in result.json
+    assert SECRET_VALUE.encode() not in result.out + result.err
+    assert machine.calls() == [] and not machine.config.exists()
+
+
+def test_secrets_in_the_output_of_a_tool_are_replaced(machine):
+    key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEfakefakefake\n-----END RSA PRIVATE KEY-----"
+    colour = "ghp_\x1b[31m" + "a" * 30 + "\x1b[0m"
+    machine.fake(models={"agy-good": "fail"}, output=f"token {SECRET_VALUE}\n{colour}\n{key}\nplain")
+
+    result = machine.run("apply", "--model", "agy/agy-good")
+
+    line = "(line not shown: looks like a secret)"
+    assert result.json["results"][0]["output_tail"].split("\n") == [line] * 3 + ["plain", "cannot do it"]
+
+
+def test_a_long_output_is_cut(machine):
+    machine.fake(models={"agy-good": "fail"}, fill=200000, output="y" * 600)
+
+    tail = machine.run("apply", "--model", "agy/agy-good").json["results"][0]["output_tail"]
+
+    assert len(tail) <= 500 and "x" not in tail and tail.endswith("cannot do it")
+
+
+def test_an_interrupted_test_changes_nothing(machine, monkeypatch):
+    raw = machine.write(settings([model("agy-other")]))
+    folders = []
+
+    def interrupt(args, cwd, output, seconds):
+        folders.append(cwd)
+        if "--model" in args:
+            raise KeyboardInterrupt
+        return original(args, cwd, output, seconds)
+
+    original = machine.module.run_tool
+    monkeypatch.setattr(machine.module, "run_tool", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        machine.run("apply", "--model", "agy/agy-good")
+
+    assert machine.config.read_bytes() == raw
+    assert len(folders) == 2 and not any(folder.exists() for folder in folders)
+
+
+def test_a_write_error_still_reports_the_results(machine, monkeypatch):
+    raw = machine.write(settings([model("agy-other")]))
+
+    def refuse(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(machine.module, "write_config", refuse)
+    result = machine.run("apply", "--model", "agy/agy-good")
+
+    assert result.code == 1 and result.json["reason"] == "os-error"
+    assert results(result) == [("agy-good", True, None)]
+    assert result.json["written"] is False and result.json["models"] == [model("agy-other")]
+    assert machine.config.read_bytes() == raw
