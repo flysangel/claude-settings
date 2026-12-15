@@ -8,6 +8,7 @@ Usage:
     uv run sdd_drive.py status                                   prerequisites, state of every spec, next step
     uv run sdd_drive.py brief    --spec <dir> --phase <phase>    print the work description for a child session
     uv run sdd_drive.py run      --spec <dir> --phase <phase> --model <model> --reason <text> [--resume] [--fresh]
+                                                                 [--external]
                                                                  prepare, start the driver, then wait like watch
     uv run sdd_drive.py watch    [--minutes <n>]                 wait for the driver to finish or to start waiting
     uv run sdd_drive.py cancel                                   ask the waiting driver not to resume
@@ -125,6 +126,7 @@ LOCK_NAME = "lock"
 CANCEL_NAME = "cancel"
 BATCHES_NAME = "batches.json"
 OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, CANCEL_NAME, BATCHES_NAME)
+WORKER_DIR = "worker"  # the work of other tools; exists only while they run
 OWN_GITIGNORE = "# Created by sdd-drive. Local run records; never committed.\n*\n"
 TEMP_FILE = re.compile(r"^\.(state\.json|batches\.json|\.gitignore|cancel)\..+\.tmp$")  # atomic_write's temporary files
 FEATURE_JSON = ".specify/feature.json"
@@ -243,7 +245,7 @@ NEXT_KEYS = (
 
 USAGE = (
     "usage: sdd_drive.py status | brief --spec <dir> --phase <phase> | run --spec <dir> --phase <phase> --model <model> "
-    "--reason <text> [--resume] [--fresh] | watch [--minutes <n>] | cancel | test --spec <dir> | finalize | clear"
+    "--reason <text> [--resume] [--fresh] [--external] | watch [--minutes <n>] | cancel | test --spec <dir> | finalize | clear"
     " | batch-start (candidates as JSON on stdin) | batch-end [--done <ids>] [--failed <ids>] [--interrupted <ids>]"
 )
 MESSAGES = {
@@ -543,6 +545,28 @@ def own_dir(root: Path) -> Path:
     return root / OWN_DIR
 
 
+def real_folder(path: Path) -> bool:
+    """A folder that is neither a symbolic link nor a Windows junction."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400  # reparse point
+
+
+def remove_folder(path: Path) -> None:
+    """Remove a folder of ours; on Windows retry while a process that just ended still holds a file in it."""
+    def remove():
+        try:
+            shutil.rmtree(path)
+        except FileNotFoundError:
+            if path.exists():
+                raise PermissionError(13, "still changing", str(path))
+
+    if real_folder(path):
+        shared(remove)
+
+
 def own_dir_state(root: Path) -> str:
     """none, ours or conflict."""
     folder = own_dir(root)
@@ -562,6 +586,8 @@ def own_dir_state(root: Path) -> str:
             if entry.name in OWN_FILES or TEMP_FILE.match(entry.name):
                 continue
             return "conflict"
+        if entry.name == WORKER_DIR and real_folder(entry):
+            continue
         if not stat.S_ISREG(mode):
             return "conflict"
         if entry.name not in OWN_FILES and not TEMP_FILE.match(entry.name):
@@ -1725,7 +1751,8 @@ def implement_attempt(root: Path) -> dict:
     driver = state["driver"]
     if driver is not None and driver["phase"] in ("running", "resuming") and lock_held(root):
         for attempt in state["attempts"]:
-            if attempt["id"] == driver["attempt"] and attempt["phase"] == "implement" and attempt["outcome"] is None:
+            if (attempt["id"] == driver["attempt"] and attempt["phase"] == "implement" and attempt["outcome"] is None
+                    and attempt["tool"] == "claude"):
                 return attempt
     raise fail("not-implementing")
 
@@ -2155,7 +2182,7 @@ SPEC_ARGS = {
     "batch-end": ((), ("--done", "--failed", "--interrupted")),
     "_drive": (("--token",), ()),
 }
-FLAGS = {"run": ("--resume", "--fresh")}
+FLAGS = {"run": ("--resume", "--fresh", "--external")}
 
 
 def parse_args(argv: list[str]) -> tuple[str, dict]:
@@ -2185,6 +2212,8 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
     if any(name not in options for name in required):
         raise Usage
     if "--phase" in options and options["--phase"] not in PHASES:
+        raise Usage
+    if options.get("--external") and (options["--phase"] != "implement" or options["--resume"] or options["--fresh"]):
         raise Usage
     if "--spec" in options and not spec_name_ok(options["--spec"]):
         raise Usage
@@ -2349,7 +2378,11 @@ def command_run(io: Io, options: dict) -> int:
         if fresh and not resume:
             raise fail("not-next", label)
         check_settings(status)
+        external = options["--external"]
+        if external and not nxt["external"]["allowed"]:
+            raise fail("external-not-allowed", nxt["external"]["reason"], detail=nxt["external"]["reason"])
         check_dirty(status)
+        remove_folder(own_dir(root) / WORKER_DIR)
         if ctx.git:
             prepare_branch(root, spec)
         set_feature_directory(root, spec)
@@ -2357,10 +2390,15 @@ def command_run(io: Io, options: dict) -> int:
         if cancel.exists():
             cancel.unlink()
         continuing = resume and not fresh
-        session_id = nxt["session_id"] if continuing else str(uuid.uuid4())
-        attempt = new_attempt(state, spec, phase, session_id, continuing, model, reason, auto=False)
+        if external:
+            first = status["external"]["models"][0]
+            attempt = new_attempt(state, spec, phase, None, False, first["model"], reason, auto=False,
+                                  tool=first["tool"])
+        else:
+            session_id = nxt["session_id"] if continuing else str(uuid.uuid4())
+            attempt = new_attempt(state, spec, phase, session_id, continuing, model, reason, auto=False)
         token = str(uuid.uuid4())
-        state["launch"] = {"token": token, "at": utc_now(), "fallback_model": None}
+        state["launch"] = {"token": token, "at": utc_now(), "fallback_model": model if external else None}
         save_state(root, state)
         first_id = attempt["id"]
         launched = start_driver(root, token)
@@ -3136,6 +3174,7 @@ def command_clear(io: Io, options: dict) -> int:
         cancel = folder / CANCEL_NAME
         if cancel.exists():
             cancel.unlink()
+        remove_folder(folder / WORKER_DIR)
         for entry in folder.iterdir():
             if TEMP_FILE.match(entry.name):
                 entry.unlink()
