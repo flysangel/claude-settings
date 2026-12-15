@@ -106,6 +106,7 @@ MESSAGES = {
     "invalid": "the settings file is not valid; reset backs it up and rebuilds it",
     "all-failed": "no model passed; the settings were not changed",
     "still-excluded": "the project is still excluded by the entry in excluded_by, which covers more than this project",
+    "nothing-to-reset": "the settings are not invalid, so there is nothing to reset",
     "project-unknown": "could not tell which project this is because git is missing or failed; nothing was changed",
     "os-error": "could not read or write: {}",
 }
@@ -687,6 +688,41 @@ def command_include(io: Io, options: argparse.Namespace) -> int:
     return io.emit(output)
 
 
+def back_up(path: Path) -> Path:
+    """Copy path to a new file next to it; never over an existing one."""
+    data = shared(path.read_bytes)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    number = 1
+    while True:
+        target = path.with_name(f"{path.name}.{stamp}{'' if number == 1 else f'-{number}'}.bak")
+        try:
+            with open(target, "xb") as handle:
+                handle.write(data)
+            return target
+        except FileExistsError:
+            number += 1
+
+
+def command_reset(io: Io, options: argparse.Namespace) -> int:
+    state, data = read_settings(io.home)
+    if state == "conflict":
+        raise Failure("conflict")
+    if state != "invalid":
+        raise Failure("nothing-to-reset")
+    listed = data.get("excluded")
+    kept: list[dict] = []
+    seen = set()
+    for item in listed if isinstance(listed, list) else []:
+        if exclusion_ok(item) and os.path.normcase(item["path"]) not in seen:
+            seen.add(os.path.normcase(item["path"]))
+            kept.append(item)
+    # A copy, then an atomic replace: the settings are never missing, which would allow every project.
+    backup = back_up(config_path(io.home))
+    write_config(io.home, [], kept)
+    dropped = len(listed) - len(kept) if isinstance(listed, list) else None
+    return io.emit({"backup": str(backup), "excluded": kept, "dropped_exclusions": dropped})
+
+
 # ----------------------------------------------------------------------- main
 
 
@@ -710,7 +746,7 @@ def build_parser() -> Parser:
 
 
 HANDLERS = {"check": command_check, "apply": command_apply, "exclude": command_exclude,
-            "include": command_include}
+            "include": command_include, "reset": command_reset}
 
 
 def main(argv: list[str] | None = None, home: Path | None = None, cwd: Path | None = None,

@@ -65,8 +65,8 @@ SKILL.md、README、假工具與內容檢查測試各自是不同檔案，可平
 
 **Independent Test**: 已有設定檔時中途取消內容不變；完成後被新結果取代。
 
-- [ ] T017 [US3] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `reset`：僅 `invalid` 可用（否則 `nothing-to-reset`）、原檔改名為 `sdd-models.json.<UTC 時間>.bak`、寫入空 `models` 與仍有效的 `excluded`、輸出 `dropped_exclusions`（D12）；`check` 在 `conflict`／`invalid` 仍以 0 結束
-- [ ] T018 [US3] 在 `tests/unit/test_sdd_models.py` 加入 `reset`、`conflict`（symlink、非一般檔案、`{}`）、`invalid`、重新 `apply` 取代清單、測試期間設定檔被改變的測試
+- [X] T017 [US3] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `reset`：僅 `invalid` 可用（否則 `nothing-to-reset`）、原檔改名為 `sdd-models.json.<UTC 時間>.bak`、寫入空 `models` 與仍有效的 `excluded`、輸出 `dropped_exclusions`（D12）；`check` 在 `conflict`／`invalid` 仍以 0 結束
+- [X] T018 [US3] 在 `tests/unit/test_sdd_models.py` 加入 `reset`、`conflict`（symlink、非一般檔案、`{}`）、`invalid`、重新 `apply` 取代清單、測試期間設定檔被改變的測試
 - [ ] T019 [US3] 在 `home/skills/sdd-models/SKILL.md` 補上流程 1 的 `conflict`／`invalid` 處理與流程 2 顯示目前設定、`selectable_found` 為 0 的說明；並在 `tests/unit/test_sdd_models_skill.py` 加入對應檢查（在 T016 之後執行）
 
 **Checkpoint**: 三個使用者故事皆可獨立運作。

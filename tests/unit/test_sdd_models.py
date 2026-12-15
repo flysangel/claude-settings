@@ -751,3 +751,143 @@ def test_a_secret_in_a_project_path_is_not_shown(machine):
     assert result.code == 0 and SECRET_VALUE.encode() not in result.out
     assert result.json["project"]["path"] == SECRET_TEXT
     assert project_state(machine, project)["excluded"] is True
+
+
+# ------------------------------------------------- reset and existing settings
+
+
+def backups(machine) -> list[Path]:
+    return sorted(machine.config.parent.glob("sdd-models.json.*.bak"))
+
+
+def test_reset_backs_up_and_keeps_the_valid_exclusions(machine):
+    good = [exclusion(machine.project), exclusion(machine.tmp / "other", "b" * 40)]
+    raw = machine.write(settings([model()], [good[0], exclusion("relative"), good[1], "x", good[0]], schema=9))
+
+    result = machine.run("reset")
+
+    assert result.code == 0
+    assert result.json == {"backup": str(backups(machine)[0]), "excluded": good, "dropped_exclusions": 3}
+    assert len(backups(machine)) == 1 and backups(machine)[0].read_bytes() == raw
+    assert machine.module.load_config(machine.home)[0] == "valid"
+    assert machine.read()["models"] == [] and machine.read()["excluded"] == good
+    assert project_state(machine, machine.project)["excluded"] is True
+
+
+@pytest.mark.parametrize("data", [settings() | {"excluded": "x"}, {"tool": "sdd-models"}])
+def test_reset_says_when_the_exclusions_could_not_be_counted(machine, data):
+    machine.write(data)
+
+    result = machine.run("reset")
+
+    assert result.code == 0 and result.json["dropped_exclusions"] is None and result.json["excluded"] == []
+
+
+def test_reset_never_replaces_an_earlier_backup(machine):
+    raws = []
+    for number in (7, 8, 9):
+        raws.append(machine.write(settings(schema=number)))
+        assert machine.run("reset").code == 0
+
+    assert sorted(path.read_bytes() for path in backups(machine)) == sorted(raws)
+
+
+def test_reset_only_works_on_invalid_settings(machine):
+    result = machine.run("reset")
+    assert result.code == 1 and result.json["reason"] == "nothing-to-reset" and not machine.config.exists()
+
+    raw = machine.write(settings([model()]))
+    assert machine.run("reset").json["reason"] == "nothing-to-reset"
+    assert machine.config.read_bytes() == raw and backups(machine) == []
+
+
+def test_a_failed_reset_keeps_the_settings(machine, monkeypatch):
+    raw = machine.write(settings(schema=9))
+
+    def refuse(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    result = machine.run("reset")
+
+    assert result.code == 1 and result.json["reason"] == "os-error"
+    assert machine.config.read_bytes() == raw
+
+
+COMMANDS = [["apply", "--model", "agy/agy-good"], ["exclude"], ["include"], ["reset"]]
+
+
+@pytest.mark.parametrize("command", COMMANDS, ids=lambda c: c[0])
+def test_a_conflict_stops_every_command_that_writes(machine, command):
+    raw = machine.write(b"{}")
+
+    result = machine.run(*command)
+
+    assert result.code == 3 and result.json["reason"] == "conflict"
+    assert machine.config.read_bytes() == raw and [p.name for p in machine.config.parent.iterdir()] == [machine.config.name]
+    assert machine.calls() == []
+
+
+@pytest.mark.parametrize("command", COMMANDS[:3], ids=lambda c: c[0])
+def test_invalid_settings_stop_everything_but_reset(machine, command):
+    raw = machine.write(settings(schema=9))
+
+    result = machine.run(*command)
+
+    assert result.code == 3 and result.json["reason"] == "invalid"
+    assert machine.config.read_bytes() == raw and machine.calls() == []
+
+
+def test_a_symlink_is_never_written_through(machine):
+    target = machine.tmp / "elsewhere.json"
+    target.write_bytes(json.dumps(settings()).encode("utf-8"))
+    raw = target.read_bytes()
+    try:
+        machine.config.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks are not available")
+
+    for command in COMMANDS:
+        assert machine.run(*command).json["reason"] == "conflict"
+    assert target.read_bytes() == raw and machine.config.is_symlink()
+
+
+@pytest.mark.parametrize("data", [b"{}", settings(schema=9)], ids=["conflict", "invalid"])
+def test_check_does_not_claim_a_project_is_allowed_when_settings_are_unusable(machine, data):
+    machine.write(data)
+
+    result = machine.run("check")
+
+    assert result.code == 0 and result.json["project"]["state"] == "known"
+    assert result.json["project"]["excluded"] is None and result.json["project"]["excluded_by"] is None
+
+
+def test_applying_again_replaces_the_list(machine):
+    machine.run("apply", "--model", "agy/agy-good", "--model", "agy/agy-other")
+
+    machine.run("apply", "--model", "copilot/cop-other", "--model", "agy/agy-other")
+
+    assert [m["model"] for m in machine.read()["models"]] == ["cop-other", "agy-other"]
+
+
+def test_exclusions_added_during_the_test_are_kept(machine):
+    entry = exclusion(machine.tmp / "added-meanwhile")
+    machine.write(settings([model("agy-other")]))
+    machine.fake(before={str(machine.config): json.dumps(settings([model("agy-other")], [entry]))})
+
+    result = machine.run("apply", "--model", "agy/agy-good")
+
+    assert result.code == 0
+    assert machine.read()["excluded"] == [entry] and [m["model"] for m in machine.read()["models"]] == ["agy-good"]
+
+
+@pytest.mark.parametrize(("text", "reason"), [("{}", "conflict"), (json.dumps(settings(schema=9)), "invalid")])
+def test_settings_broken_during_the_test_are_not_replaced(machine, text, reason):
+    machine.fake(before={str(machine.config): text})
+
+    result = machine.run("apply", "--model", "agy/agy-good")
+
+    assert result.code == 3 and result.json["reason"] == reason
+    assert results(result) == [("agy-good", True, None)]
+    assert result.json["written"] is False and result.json["models"] == []
+    assert machine.config.read_bytes() == text.encode("utf-8")
