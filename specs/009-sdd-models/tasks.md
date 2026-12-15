@@ -43,7 +43,7 @@ SKILL.md、README、假工具與內容檢查測試各自是不同檔案，可平
 - [X] T010 [US1] 在 `tests/unit/test_sdd_models.py` 加入 `check` 與 `apply` 測試：工具找到／沒找到／清單解析失敗、每一種 `code`、模型謊稱完成、部分通過、全部失敗、測試中被終止、順序保留、專案資料夾不變
 - [X] T011 [P] [US1] 寫 `home/skills/sdd-models/SKILL.md`（英文，frontmatter 與流程 1–5 依 contracts/skill.md，含外傳與額度說明）
 - [X] T012 [P] [US1] 寫 `home/skills/sdd-models/README.md`（繁體中文：用法、設定檔位置、前置需求、外傳與額度的說明）
-- [ ] T013 [P] [US1] 在 `tests/unit/test_sdd_models_skill.py` 寫 SKILL.md 與 README 的內容檢查：frontmatter、通則、流程順序、語言、無機器專屬路徑與憑證（FR-001、FR-006、FR-010、FR-013、FR-014、FR-017）
+- [X] T013 [P] [US1] 在 `tests/unit/test_sdd_models_skill.py` 寫 SKILL.md 與 README 的內容檢查：frontmatter、通則、流程順序、語言、無機器專屬路徑與憑證（FR-001、FR-006、FR-010、FR-013、FR-014、FR-017）
 
 **Checkpoint**: `/sdd-models` 可挑選、測試並寫入設定檔。
 
