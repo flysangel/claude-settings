@@ -216,3 +216,19 @@
 - **Rationale**: driver 是分離的行程，無法用函式參數替換，與 `SDD_DRIVE_CLAUDE` 相同。測試一律設定它，開發機上真正的工具就不會被啟動。設定檔的位置由使用者目錄決定，既有測試已把它指到暫存資料夾。
 
 沒有 NEEDS CLARIFICATION。
+
+## 實作時的補充決定
+
+以下是實作時才需要決定、上面沒有寫明的細節。
+
+- **`no-settings`**：設定檔狀態不是 `valid` 時，`next.external.reason` 一律是 `no-settings`。理由順序照 data-model.md 的表；`invalid` 等狀態另由 `models-invalid` 停止。
+- **檢查設定的時間**：每一批在查用量之前與之後各檢查一次，因為查用量可能花一分鐘。換手時才發現設定無效，就把該嘗試的代碼改為 `models-invalid`，原本的代碼寫在文字中。
+- **中斷留下的變更**：一次 `run` 只處理一次。含受保護的檔案時判為 `protected-changed`。沒有人判定過的勾選還原成 HEAD 的內容；非 git 專案沒有可比對的版本，所以不還原，這是已知的限制。
+- **commit 的內容**：driver 先執行只影響 index 的 `git reset --quiet`，避免工具自己 stage 的內容混入。測試指令寫出的檔案不是工具的成果，不由 driver commit。
+- **單獨執行的任務有違規**：任務結果為 `failed`、`code` 為 `null`，違規寫在嘗試的 `detail`。
+- **`failure.kind`**：`no-change` 為 `tests`，`commit-failed` 為 `tooling`，其餘為 `other`。其他工具的 `verify-failed` 也會輸出 `failure`，才能列出做失敗的任務。
+- **`next.hints` 的 `models_used_this_run`**：只列 Claude 的模型，因為它用來避免每次都用最強的 Claude 模型。
+- **「列檔案」時有變更**：視為 `unexpected-files`，變更放進註明未完成的 commit。清單中含受保護的檔案或 tasks.md 的任務，視為檔案不明。
+- **阻擋 push 的位址**：使用不存在的協定 `sdd-drive-blocked://`，所以一定失敗，也不連線。
+- **工具執行中改壞紀錄**：driver 要到該批結束才還原。這段期間 `run` 與 `watch` 讀不到紀錄時，只要 driver 還持有鎖就繼續等，不回報 `conflict` 或 `state-unreadable`；
+  否則主 session 會在流程仍在進行時誤報並停止。

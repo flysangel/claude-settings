@@ -3945,7 +3945,17 @@ def watch_loop(io: Io, minutes: int, first_id: int | None = None) -> int:
     root = io.root
     deadline = time.monotonic() + watch_limit_seconds(minutes)
     interval = min(2.0, max(0.05, poll_seconds() / 4))
-    state = read_records(root)
+
+    def records() -> dict:
+        # A tool may damage our records while it works; the driver puts them back when the tool has ended.
+        while lock_held(root) and time.monotonic() < deadline:
+            try:
+                return read_records(root)
+            except Failure:
+                time.sleep(interval)
+        return read_records(root)
+
+    state = records()
     driver = state["driver"]
     reported_wait = (driver["attempt"], driver["waiting_until"]) if driver and driver["phase"] == "waiting" else None
     if first_id is None and driver is None and state["launch"] is None and not lock_held(root):
@@ -3954,7 +3964,7 @@ def watch_loop(io: Io, minutes: int, first_id: int | None = None) -> int:
             raise fail("no-driver")
         return io.emit(watch_output(root, state, "finished", attempts, None))
     while True:
-        state = read_records(root)
+        state = records()
         attempts = chain(state, first_id)
         driver = state["driver"]
         launch = state["launch"]

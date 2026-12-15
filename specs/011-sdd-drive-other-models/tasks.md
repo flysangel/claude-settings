@@ -112,7 +112,7 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 - [X] T029 [P] 更新 `home/skills/sdd-models/README.md`：移除「還不會使用這份設定」的說法
 - [X] T030 [P] 更新根目錄 `README.md` 的 `/sdd-drive` 與 `/sdd-models` 兩節
 - [X] T031 [P] 在 `tests/unit/test_sdd_models.py` 確認 `model_args` 預設行為不變（新增 `prompt` 參數的測試）
-- [ ] T032 執行 `uv run --with pytest pytest`，修正失敗；確認 Windows 的 `.cmd` 相關路徑在測試中被涵蓋，並依 quickstart.md 檢查自動測試不使用網路與額度
+- [X] T032 執行 `uv run --with pytest pytest`，修正失敗；確認 Windows 的 `.cmd` 相關路徑在測試中被涵蓋，並依 quickstart.md 檢查自動測試不使用網路與額度
 
 ---
 

@@ -779,9 +779,10 @@ def test_failure_stops_the_run(m, tmp_path, monkeypatch, scenario, outcome, code
 def test_records_changed_by_a_tool_are_put_back(m, tmp_path, monkeypatch):
     settings(tmp_path, "agy/gemini-a")
     names = [f".specify/sdd-drive/{name}" for name in ("state.json", "batches.json", ".gitignore")]
-    fake(monkeypatch, runs={"*": {"T001": {"files": {name: "{}" for name in names}}}})
+    fake(monkeypatch, runs={"*": {"T001": {"files": {name: "{}" for name in names},
+                                            "git": [["-c", "alias.wait=!sleep 1", "wait"]]}}})
     root = project(tmp_path, SEQUENTIAL)
-    attempt = only_attempt(external(m, root))
+    attempt = only_attempt(external(m, root))  # run goes on waiting while the records cannot be read
     assert (attempt["outcome"], attempt["detail"]["code"]) == ("verify-failed", "protected-changed")
     assert sorted(attempt["detail"]["paths"]) == sorted(names)
     assert read_state(root)["attempts"][0]["outcome"] == "verify-failed"
