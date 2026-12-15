@@ -105,6 +105,7 @@ MESSAGES = {
     "conflict": "the settings path holds something sdd-models did not create; nothing was written",
     "invalid": "the settings file is not valid; reset backs it up and rebuilds it",
     "all-failed": "no model passed; the settings were not changed",
+    "still-excluded": "the project is still excluded by the entry in excluded_by, which covers more than this project",
     "project-unknown": "could not tell which project this is because git is missing or failed; nothing was changed",
     "os-error": "could not read or write: {}",
 }
@@ -577,14 +578,30 @@ def run_tests(io: Io, chosen: list[tuple[str, str]], results: list[dict], passed
 # ------------------------------------------------------------------- commands
 
 
+def project_row(state: str, config: dict | None, identity: dict | None) -> dict:
+    """The project as shown to the maintainer; excluded is None (not False) when it cannot be told."""
+    known = identity is not None
+    row = {"state": "known" if known else "unknown", "path": identity["path"] if known else None,
+           "excluded": None, "excluded_by": None}
+    if known and state in ("absent", "valid"):
+        row["excluded_by"] = match_exclusion(config, identity) if config else None
+        row["excluded"] = row["excluded_by"] is not None
+    return row
+
+
 def command_check(io: Io, options: argparse.Namespace) -> int:
     state, config = load_config(io.home)
+    try:
+        identity = project_identity(io.cwd)
+    except ProjectUnknown:
+        identity = None
     shown = config or {"updated_at": None, "models": [], "excluded": []}
     with ThreadPoolExecutor() as pool:
         tools = list(pool.map(lambda name: tool_row(io, name), ALL_TOOLS))
     return io.emit({
         "config": {"state": state, "path": str(config_path(io.home)),
                    **{key: shown[key] for key in ("updated_at", "models", "excluded")}},
+        "project": project_row(state, config, identity),
         "tools": tools,
         "selectable_found": sum(row["found"] and row["selectable"] for row in tools),
     })
@@ -628,6 +645,48 @@ def command_apply(io: Io, options: argparse.Namespace) -> int:
     return io.emit({"results": results, "written": True, "models": passed})
 
 
+def chosen_folder(io: Io, options: argparse.Namespace) -> Path:
+    if options.project == "":
+        raise Usage("--project needs a path")
+    return io.cwd / (options.project or "")
+
+
+def command_exclude(io: Io, options: argparse.Namespace) -> int:
+    folder = chosen_folder(io, options)
+    if not folder.is_dir():
+        raise Usage("--project must be an existing folder")
+    config = writable_config(io.home)
+    identity = project_identity(folder)
+    recorded = {os.path.normcase(item["path"]) for item in config["excluded"]}
+    changed = os.path.normcase(identity["path"]) not in recorded
+    if changed:
+        entry = {"path": identity["path"], "root_commit": identity["root_commit"], "added_at": utc_now()}
+        config["excluded"].append(entry)
+        write_config(io.home, config["models"], config["excluded"])
+    return io.emit({"project": project_row("valid", config, identity), "changed": changed})
+
+
+def command_include(io: Io, options: argparse.Namespace) -> int:
+    folder = chosen_folder(io, options)
+    config = writable_config(io.home)
+    if folder.is_dir():
+        identity = project_identity(folder)
+    else:  # the folder is gone; its old entry can still be removed by path
+        path = os.path.realpath(folder)
+        identity = {"cwd": path, "path": path, "root_commit": None}
+    own = {os.path.normcase(path) for path in (identity["path"], identity["cwd"], os.path.abspath(folder))}
+    kept = [item for item in config["excluded"]
+            if os.path.normcase(item["path"]) not in own and not same_history(item, identity)]
+    changed = len(kept) != len(config["excluded"])
+    if changed:
+        config["excluded"] = kept
+        write_config(io.home, config["models"], kept)
+    output = {"project": project_row("valid", config, identity), "changed": changed}
+    if output["project"]["excluded"]:
+        raise Failure("still-excluded", **output)
+    return io.emit(output)
+
+
 # ----------------------------------------------------------------------- main
 
 
@@ -650,7 +709,8 @@ def build_parser() -> Parser:
     return parser
 
 
-HANDLERS = {"check": command_check, "apply": command_apply}
+HANDLERS = {"check": command_check, "apply": command_apply, "exclude": command_exclude,
+            "include": command_include}
 
 
 def main(argv: list[str] | None = None, home: Path | None = None, cwd: Path | None = None,

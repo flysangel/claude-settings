@@ -554,3 +554,200 @@ def test_a_write_error_still_reports_the_results(machine, monkeypatch):
     assert results(result) == [("agy-good", True, None)]
     assert result.json["written"] is False and result.json["models"] == [model("agy-other")]
     assert machine.config.read_bytes() == raw
+
+
+# ------------------------------------------------------- exclude and include
+
+
+def project_state(machine, cwd: Path) -> dict:
+    return machine.run("check", cwd=cwd, tools={}).json["project"]
+
+
+def test_a_project_is_allowed_until_it_is_excluded(machine):
+    repo = make_repo(machine.tmp / "repo")
+    other = make_repo(machine.tmp / "repo-other", "other")
+    path = os.path.realpath(repo)
+    assert project_state(machine, repo) == {"state": "known", "path": path, "excluded": False, "excluded_by": None}
+    before = tree_snapshot(repo)
+
+    result = machine.run("exclude", cwd=repo)
+
+    assert result.code == 0 and result.json["changed"] is True
+    saved = machine.read()
+    assert saved["models"] == [] and len(saved["excluded"]) == 1
+    entry = saved["excluded"][0]
+    assert (entry["path"], entry["root_commit"]) == (path, root_of(repo))
+    assert result.json["project"] == {"state": "known", "path": path, "excluded": True, "excluded_by": entry}
+    assert project_state(machine, repo) == result.json["project"]
+    assert project_state(machine, other)["excluded"] is False
+    assert project_state(machine, machine.project)["excluded"] is False
+    assert tree_snapshot(repo) == before
+
+    back = machine.run("include", cwd=repo)
+    assert back.code == 0 and back.json["changed"] is True and back.json["project"]["excluded"] is False
+    assert machine.read()["excluded"] == []
+
+
+def test_repeating_exclude_and_include_writes_nothing(machine):
+    assert machine.run("include").json["changed"] is False
+    assert not machine.config.exists()
+
+    machine.run("exclude")
+    raw, written = machine.config.read_bytes(), machine.config.stat().st_mtime_ns
+    again = machine.run("exclude")
+    assert again.code == 0 and again.json["changed"] is False and again.json["project"]["excluded"] is True
+    assert (machine.config.read_bytes(), machine.config.stat().st_mtime_ns) == (raw, written)
+
+
+def test_exclude_keeps_the_models(machine):
+    machine.write(settings([model()]))
+
+    machine.run("exclude")
+    assert machine.read()["models"] == [model()]
+    machine.run("include")
+    assert machine.read()["models"] == [model()]
+
+
+def test_apply_keeps_the_exclusions(machine):
+    machine.run("exclude")
+    entry = machine.read()["excluded"]
+
+    machine.run("apply", "--model", "agy/agy-good")
+
+    assert machine.read()["excluded"] == entry
+
+
+def test_worktrees_subfolders_moves_and_clones_stay_excluded(machine):
+    repo = make_repo(machine.tmp / "repo")
+    (repo / "sub").mkdir()
+    worktree = machine.tmp / "elsewhere" / "tree"
+    git_run(repo, "worktree", "add", "-q", "-b", "side", str(worktree))
+    clone = machine.tmp / "clone"
+    git_run(machine.tmp, "clone", "-q", str(repo), str(clone))
+
+    assert machine.run("exclude", cwd=worktree).json["project"]["path"] == os.path.realpath(repo)
+
+    for folder in (repo, repo / "sub", worktree, clone):
+        assert project_state(machine, folder)["excluded"] is True, folder
+    moved = machine.tmp / "moved"
+    clone.rename(moved)
+    assert project_state(machine, moved)["excluded"] is True
+
+    assert machine.run("include", cwd=moved).json["project"]["excluded"] is False
+    assert project_state(machine, repo)["excluded"] is False
+
+
+def test_merging_the_same_library_does_not_link_two_projects(machine):
+    library = make_repo(machine.tmp / "library", "library")
+    projects = [make_repo(machine.tmp / name, name) for name in ("first", "second")]
+    for repo in projects:
+        (repo / "file.txt").rename(repo / f"{repo.name}.txt")
+        commit(repo, "rename")
+        git_run(repo, "-c", "user.name=Tester", "-c", "user.email=tester@example.invalid", "pull", "-q", "--no-rebase",
+                "--no-edit", "--allow-unrelated-histories", str(library), "main")
+
+    machine.run("exclude", cwd=projects[0])
+
+    assert project_state(machine, projects[1])["excluded"] is False
+    assert project_state(machine, library)["excluded"] is False
+
+
+def test_a_shallow_clone_is_known_by_path_only(machine):
+    repo = make_repo(machine.tmp / "repo")
+    (repo / "more.txt").write_bytes(b"more")
+    commit(repo, "more")
+    shallow = machine.tmp / "shallow"
+    git_run(machine.tmp, "clone", "-q", "--depth", "1", repo.as_uri(), str(shallow))
+
+    machine.run("exclude", cwd=shallow)
+
+    assert machine.read()["excluded"][0]["root_commit"] is None
+    assert project_state(machine, shallow)["excluded"] is True
+    assert project_state(machine, repo)["excluded"] is False
+
+
+def test_a_folder_without_git_covers_what_is_inside_but_not_its_neighbours(machine):
+    inner = make_repo(machine.project / "inner")
+    neighbour = machine.tmp / "project-two"
+    neighbour.mkdir()
+
+    machine.run("exclude")
+
+    assert machine.read()["excluded"][0]["root_commit"] is None
+    assert project_state(machine, inner)["excluded"] is True
+    assert project_state(machine, neighbour)["excluded"] is False
+
+
+def test_include_reports_a_folder_above_that_still_excludes(machine):
+    inner = make_repo(machine.project / "inner")
+    machine.run("exclude")
+    machine.run("exclude", cwd=inner)
+    assert len(machine.read()["excluded"]) == 2
+
+    result = machine.run("include", cwd=inner)
+
+    assert result.code == 1 and result.json["reason"] == "still-excluded" and result.json["changed"] is True
+    assert result.json["project"]["excluded_by"]["path"] == os.path.realpath(machine.project)
+    assert [e["path"] for e in machine.read()["excluded"]] == [os.path.realpath(machine.project)]
+
+
+def test_include_after_the_folder_became_part_of_a_repository(machine):
+    sub = machine.project / "sub"
+    sub.mkdir()
+    machine.run("exclude", cwd=sub)
+    make_repo(machine.project)
+
+    result = machine.run("include", cwd=sub)
+
+    assert result.code == 0 and result.json["project"]["excluded"] is False
+
+
+def test_project_option_names_another_folder(machine):
+    other = machine.tmp / "other"
+    other.mkdir()
+
+    assert machine.run("exclude", "--project", "../other").json["project"]["path"] == os.path.realpath(other)
+    assert project_state(machine, machine.project)["excluded"] is False
+
+    other.rmdir()
+    result = machine.run("include", "--project", str(other))
+    assert result.code == 0 and result.json["changed"] is True and machine.read()["excluded"] == []
+
+
+def test_exclude_needs_an_existing_folder(machine):
+    (machine.project / "file").write_bytes(b"")
+    for value in ("", "gone", "file"):
+        result = machine.run("exclude", "--project", value)
+        assert result.code == 1 and result.json["reason"] == "usage"
+    assert not machine.config.exists()
+
+
+def test_an_unknown_project_is_never_shown_as_allowed(machine):
+    (machine.project / ".git").mkdir()
+    raw = machine.write(settings())
+
+    assert project_state(machine, machine.project) == {
+        "state": "unknown", "path": None, "excluded": None, "excluded_by": None}
+    for command in ("exclude", "include"):
+        result = machine.run(command)
+        assert result.code == 1 and result.json["reason"] == "project-unknown"
+    assert machine.config.read_bytes() == raw
+
+
+def test_find_exclusion_for_sdd_drive(machine):
+    entry = exclusion(os.path.realpath(machine.project))
+    find = machine.module.find_exclusion
+
+    assert find(settings(excluded=[entry]), machine.project) == entry
+    assert find(settings(), machine.project) is None
+
+
+def test_a_secret_in_a_project_path_is_not_shown(machine):
+    project = machine.tmp / SECRET_VALUE
+    project.mkdir()
+
+    result = machine.run("exclude", cwd=project)
+
+    assert result.code == 0 and SECRET_VALUE.encode() not in result.out
+    assert result.json["project"]["path"] == SECRET_TEXT
+    assert project_state(machine, project)["excluded"] is True
