@@ -193,3 +193,13 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
     捨棄／合併／修改、`claim` 接續、既有 constitution 與 spec 以指紋驗證、`leftovers` 只判斷存在、`check` 的 reason、部署刪除整個 skill）。
     情境 4（來源標示）與 6（全新需求）屬對話行為，只有 SKILL.md 的內容檢查，需人工驗收。
   - 全部測試在 Linux 為 1202 passed、8 skipped（移除 sdd-export 與世代測試後的數量）。
+
+---
+
+## Phase 8: Convergence
+
+- [ ] T046 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 拒絕 `from` 為 `[]` 的 `target` 項目（principles、features 一律拒絕；governance 只有在 `confirmed` 之後新增時允許），並在 `tests/unit/test_sdd_rebuild.py` 加入測試；目前含全新 feature 與 principle（`from: []`）的進度可以成功確認 per FR-012、US3/AC3、data-model.md `Target.from` (contradicts)
+- [ ] T047 在 `home/skills/sdd-rebuild/SKILL.md` 補上操作 `save` 所需的說明：完整進度 JSON 由 stdin 輸入（每次整份取代）、data-model.md 的所有進度欄位與允許值（含 item、derived、doubt、target、`generation`，以及 action 為 `keep`／`none` 時 `generation.constitution` 為 `not-needed`）、各指令的參數，以及 `save`／`preview`／`claim` 可修正的 reason（`invalid`、`secret`、`frozen`、`source`、`conflict`、`none`、`ambiguous`、`mismatch` 等）如何處理，避免依規則 11 一律停止；並在 `tests/unit/test_sdd_rebuild_skill.py` 檢查 SKILL.md 的欄位與允許值和腳本一致 per FR-022、contracts/skill.md 全程規則 8、plan: SKILL.md 與腳本的分工 (partial)
+- [ ] T048 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 讓 `show` 與 `save` 對新增 `evidence` 的檢查使用和 `files` 相同的可讀集合：目前範圍 `too_large` 時只接受正規文件，其餘回報 `not-readable`／`invalid`；確認尚未存檔的 `--scope` 縮小範圍後仍有可行的讀取步驟，並加入測試 per FR-010、contracts/cli.md show (partial)
+- [ ] T049 在 `home/skills/sdd-rebuild/SKILL.md` 階段 3 明寫：已有正規 spec 的功能以 spec 為準，只從其他內容導出沒有 spec 的功能，spec 與程式碼矛盾時以 `contradiction` 列出兩邊由維護者決定，並以 `origin` 標明來源；在 `tests/unit/test_sdd_rebuild_skill.py` 加入對應的內容檢查 per FR-005、US2/AC4 (partial)
+- [ ] T050 修正 `home/skills/sdd-rebuild/README.md`「機密與舊專案」一節：不開啟的是依檔名判定的機密檔案，不是「含疑似機密的檔案」；後者仍可讀，只遮蔽疑似機密的行 per FR-009、FR-027 (partial)
