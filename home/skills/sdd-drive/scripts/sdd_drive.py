@@ -121,14 +121,24 @@ DEFAULT_MARGIN = 120.0
 DEFAULT_MINUTES = 110
 PROBE_SECONDS = 60
 
-OUTCOMES = ("launch-failed", "usage-limit", "api-error", "interrupted", "failed", "verify-failed", "succeeded", "gaps-found")
+OUTCOMES_1 = ("launch-failed", "usage-limit", "api-error", "interrupted", "failed", "verify-failed", "succeeded", "gaps-found")
+OUTCOMES = (*OUTCOMES_1, "unavailable")  # unavailable: only for other tools; the next model takes over
 FAILURE_OUTCOMES = ("failed", "verify-failed", "gaps-found")
 RESUMABLE = ("usage-limit", "api-error", "interrupted")
-DETAIL_CODES = (
+DETAIL_CODES_1 = (
     "launch", "usage-limit", "api-error", "no-result", "no-report", "child-failed", "plan-missing", "tasks-missing",
     "tasks-unfinished", "tasks-removed", "protected-changed", "pushed", "uncommitted", "resume-failed",
     "check-no-tasks", "check-rewrote-tasks", "check-touched-files", "report-mismatch",
 )
+# How one task of another tool ended when it was not simply done (spec 011, research D7).
+TASK_CODES = ("tool-missing", "launch", "child-failed", "needs-files", "no-change", "no-start", "worker-timeout", "exit-code",
+              "limit-text", "no-work", "no-report")
+DETAIL_CODES = tuple(dict.fromkeys((
+    *DETAIL_CODES_1, *TASK_CODES, "list-failed", "unknown-model", "not-allowed", "models-invalid", "history-rewritten",
+    "tasks-changed", "unexpected-files", "commit-failed",
+)))
+WORKER_TOOLS = ("agy", "copilot")
+TOOLS = ("claude", *WORKER_TOOLS)
 LIMIT_TYPES = ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included", "overage", "unknown")
 WINDOW_TYPES = ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet")
 OVERAGE_STATUSES = ("allowed", "allowed_warning", "rejected")
@@ -137,6 +147,7 @@ CONVERGENCES = ("converged", "tasks-appended")
 DRIVER_PHASES = ("running", "waiting", "resuming")
 
 MODEL = re.compile(r"^[A-Za-z0-9._\[\]-]{1,64}$")
+WORKER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")  # the form /sdd-models accepts
 UUID_FORM = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 TIME_FORM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 HASH_FORM = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -148,22 +159,27 @@ PARALLEL_LINE = re.compile(r"^\s*- \[(?: |x|X)\] T\d{3,}\s+\[P\](?=\s|$)")
 USAGE_TEXT = re.compile(r"usage limit|hit your limit|rate limit", re.IGNORECASE)
 PLACEHOLDER_COMMANDS = ("n/a", "none", "tbd")
 
+STATE_SCHEMA = 2  # schema 1 (specs 008 and 009) is still read and becomes 2 at the next write
+BATCHES_SCHEMA = 2
 STATE_KEYS = ("tool", "schema", "attempts", "baseline", "baseline_reset", "launch", "driver", "tests")
-ATTEMPT_KEYS = (
+ATTEMPT_KEYS_1 = (
     "id", "spec", "phase", "session_id", "resume", "model", "model_used", "reason", "started_at", "ended_at", "outcome",
     "detail", "report", "worktree", "task_ids", "convergence", "tasks_hash", "appended", "auto", "limit",
     "auto_resume", "permission_denials",
 )
+ATTEMPT_KEYS = (*ATTEMPT_KEYS_1, "tool", "handover")
 TEST_KEYS = ("spec", "tasks_hash", "command", "exit_code", "head", "at")
 DETAIL_KEYS = ("code", "paths", "text")
 LIMIT_KEYS = ("waitable", "types", "resets_at", "overage_status")
-LAUNCH_KEYS = ("token", "at")
+LAUNCH_KEYS_1 = ("token", "at")
+LAUNCH_KEYS = (*LAUNCH_KEYS_1, "fallback_model")
 DRIVER_KEYS = ("token", "pid", "phase", "attempt", "waiting_until", "started_at")
 BATCHES_KEYS = ("tool", "schema", "runs", "batches")
 RUN_KEYS = ("attempt", "parallel_open", "unbatched")
 BATCH_KEYS = ("id", "attempt", "started_at", "ended_at", "remaining_percent", "cap", "head", "branch", "tasks_hash",
               "tasks", "warnings")
-BATCH_TASK_KEYS = ("id", "model", "files", "result")
+BATCH_TASK_KEYS_1 = ("id", "model", "files", "result")
+BATCH_TASK_KEYS = (*BATCH_TASK_KEYS_1, "code")
 BATCH_RESULTS = ("done", "failed", "interrupted")
 BATCH_WARNINGS = ("head-moved", "branch-changed", "tasks-changed")
 BATCH_MODELS = ("inherit", "haiku", "sonnet", "opus")
@@ -537,7 +553,7 @@ class Unreadable(Exception):
 
 
 def empty_state(baseline: list[str], reset: bool = False) -> dict:
-    return {"tool": "sdd-drive", "schema": 1, "attempts": [], "baseline": list(baseline), "baseline_reset": reset,
+    return {"tool": "sdd-drive", "schema": STATE_SCHEMA, "attempts": [], "baseline": list(baseline), "baseline_reset": reset,
             "launch": None, "driver": None, "tests": []}
 
 
@@ -649,24 +665,34 @@ def validate_limit(limit, path: str) -> None:
     _need(limit["overage_status"] is None or limit["overage_status"] in OVERAGE_STATUSES, path + ".overage_status")
 
 
-def validate_attempt(attempt, path: str) -> None:
-    _keys(attempt, ATTEMPT_KEYS, path)
+def validate_attempt(attempt, path: str, schema: int = STATE_SCHEMA) -> None:
+    _keys(attempt, ATTEMPT_KEYS if schema > 1 else ATTEMPT_KEYS_1, path)
+    tool = attempt.get("tool", "claude")
+    _need(tool in TOOLS, path + ".tool")
+    other = tool != "claude"
     _need(_is_int(attempt["id"]) and attempt["id"] > 0, path + ".id")
     _need(spec_name_ok(attempt["spec"]), path + ".spec")
-    _need(attempt["phase"] in PHASES, path + ".phase")
-    _need(isinstance(attempt["session_id"], str) and UUID_FORM.match(attempt["session_id"]) is not None,
-          path + ".session_id")
-    _need(isinstance(attempt["resume"], bool), path + ".resume")
-    _need(isinstance(attempt["model"], str) and MODEL.match(attempt["model"]) is not None, path + ".model")
-    used = attempt["model_used"]
-    _need(isinstance(used, list) and all(isinstance(m, str) and MODEL.match(m) for m in used), path + ".model_used")
+    _need(attempt["phase"] in PHASES and (not other or attempt["phase"] == "implement"), path + ".phase")
+    if other:
+        _need(attempt["session_id"] is None, path + ".session_id")
+        _need(attempt["resume"] is False, path + ".resume")
+        _need(isinstance(attempt["model"], str) and WORKER_MODEL.fullmatch(attempt["model"]) is not None, path + ".model")
+        _scanned(attempt["model"], path + ".model")
+        _need(attempt["model_used"] == [], path + ".model_used")
+    else:
+        _need(isinstance(attempt["session_id"], str) and UUID_FORM.match(attempt["session_id"]) is not None,
+              path + ".session_id")
+        _need(isinstance(attempt["resume"], bool), path + ".resume")
+        _need(isinstance(attempt["model"], str) and MODEL.match(attempt["model"]) is not None, path + ".model")
+        used = attempt["model_used"]
+        _need(isinstance(used, list) and all(isinstance(m, str) and MODEL.match(m) for m in used), path + ".model_used")
     reason = attempt["reason"]
     _need(isinstance(reason, str) and 1 <= len(reason) <= 300 and "\n" not in reason and "\r" not in reason,
           path + ".reason")
     _scanned(reason, path + ".reason")
     _time(attempt["started_at"], path + ".started_at")
     outcome = attempt["outcome"]
-    _need(outcome is None or outcome in OUTCOMES, path + ".outcome")
+    _need(outcome is None or outcome in OUTCOMES_1 or (other and outcome == "unavailable"), path + ".outcome")
     if outcome is None:
         _need(attempt["ended_at"] is None, path + ".ended_at")
     else:
@@ -674,7 +700,7 @@ def validate_attempt(attempt, path: str) -> None:
     detail = attempt["detail"]
     if detail is not None:
         _keys(detail, DETAIL_KEYS, path + ".detail")
-        _need(detail["code"] in DETAIL_CODES, path + ".detail.code")
+        _need(detail["code"] in (DETAIL_CODES if schema > 1 else DETAIL_CODES_1), path + ".detail.code")
         _need(isinstance(detail["paths"], list), path + ".detail.paths")
         for index, item in enumerate(detail["paths"]):
             _scanned(item, f"{path}.detail.paths[{index}]")
@@ -693,17 +719,21 @@ def validate_attempt(attempt, path: str) -> None:
     denials = attempt["permission_denials"]
     _need(isinstance(denials, list) and all(isinstance(d, str) and TOOL_NAME.match(d) for d in denials),
           path + ".permission_denials")
+    if schema > 1:
+        _need(isinstance(attempt["handover"], bool), path + ".handover")
 
 
 def validate_state(data) -> dict:
+    """The records in the current schema; a valid schema 1 record gets the defaults of the newer fields."""
     _keys(data, STATE_KEYS, "(top level)")
     _need(data["tool"] == "sdd-drive", "tool")
-    _need(data["schema"] == 1 and _is_int(data["schema"]), "schema")
+    schema = data["schema"]
+    _need(_is_int(schema) and schema in (1, STATE_SCHEMA), "schema")
     _need(isinstance(data["attempts"], list), "attempts")
     last_id = 0
     for index, attempt in enumerate(data["attempts"]):
         path = f"attempts[{index}]"
-        validate_attempt(attempt, path)
+        validate_attempt(attempt, path, schema)
         _need(attempt["id"] > last_id, path + ".id")
         last_id = attempt["id"]
     baseline = data["baseline"]
@@ -712,9 +742,12 @@ def validate_state(data) -> dict:
     _need(isinstance(data["baseline_reset"], bool), "baseline_reset")
     launch = data["launch"]
     if launch is not None:
-        _keys(launch, LAUNCH_KEYS, "launch")
+        _keys(launch, LAUNCH_KEYS if schema > 1 else LAUNCH_KEYS_1, "launch")
         _need(isinstance(launch["token"], str) and UUID_FORM.match(launch["token"]) is not None, "launch.token")
         _time(launch["at"], "launch.at")
+        fallback = launch.get("fallback_model")
+        _need(fallback is None or (isinstance(fallback, str) and MODEL.match(fallback) is not None),
+              "launch.fallback_model")
     driver = data["driver"]
     if driver is not None:
         _keys(driver, DRIVER_KEYS, "driver")
@@ -735,6 +768,12 @@ def validate_state(data) -> dict:
         _need(test["head"] is None or (isinstance(test["head"], str) and HEAD_FORM.match(test["head"]) is not None),
               path + ".head")
         _time(test["at"], path + ".at")
+    if schema == 1:
+        data["schema"] = STATE_SCHEMA
+        for attempt in data["attempts"]:
+            attempt.update(tool="claude", handover=False)
+        if launch is not None:
+            launch["fallback_model"] = None
     return data
 
 
@@ -765,8 +804,7 @@ def current_state(root: Path) -> dict:
 def save_state(root: Path, state: dict) -> None:
     """Write the records (same-folder temporary file, then replace); the first write freezes the baseline."""
     ensure_own_dir(root)
-    validate_state(json.loads(dumps(state)))
-    atomic_write(state_path(root), dumps(state))
+    atomic_write(state_path(root), dumps(validate_state(json.loads(dumps(state)))))
 
 
 def apply_secrets(attempt: dict) -> dict:
@@ -1204,7 +1242,8 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         if chosen is None:
             open_attempts = [a for a in attempts if a["outcome"] is None]
             chosen = open_attempts[-1] if open_attempts else None
-        running_attempt = attempt_summary(chosen, ("spec", "phase", "model", "started_at", "limit", "auto_resume"))
+        running_attempt = attempt_summary(chosen, ("spec", "phase", "tool", "model", "started_at", "limit",
+                                                  "auto_resume"))
     if running:
         nxt = blank_next("wait")
         if running_attempt is not None:
@@ -1239,8 +1278,8 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
                 nxt["auto_resume"] = last_on_phase["auto_resume"]
             nxt["hints"] = hints(root, ctx, current, phase)
     last_finished = finished[-1] if finished else None
-    last_attempt = attempt_summary(last_finished, ("spec", "phase", "outcome", "auto", "limit", "auto_resume",
-                                                   "ended_at"))
+    last_attempt = attempt_summary(last_finished, ("spec", "phase", "tool", "outcome", "auto", "handover", "limit",
+                                                   "auto_resume", "ended_at"))
     if last_attempt is not None:
         last_attempt.update(batch_report(root, last_finished))
     leftovers = False
@@ -1314,10 +1353,10 @@ def spec_task_marks(root: Path, spec: str) -> dict[str, tuple[bool, bool]]:
 
 
 def empty_batches() -> dict:
-    return {"tool": "sdd-drive", "schema": 1, "runs": [], "batches": []}
+    return {"tool": "sdd-drive", "schema": BATCHES_SCHEMA, "runs": [], "batches": []}
 
 
-def validate_batch(batch, path: str) -> None:
+def validate_batch(batch, path: str, schema: int = BATCHES_SCHEMA) -> None:
     _keys(batch, BATCH_KEYS, path)
     _need(_is_int(batch["id"]) and batch["id"] > 0, path + ".id")
     _need(_is_int(batch["attempt"]) and batch["attempt"] > 0, path + ".attempt")
@@ -1338,12 +1377,14 @@ def validate_batch(batch, path: str) -> None:
     files: list[str] = []
     for index, task in enumerate(tasks):
         here = f"{path}.tasks[{index}]"
-        _keys(task, BATCH_TASK_KEYS, here)
+        _keys(task, BATCH_TASK_KEYS if schema > 1 else BATCH_TASK_KEYS_1, here)
         _need(isinstance(task["id"], str) and TASK_ID.match(task["id"]) is not None and task["id"] not in seen,
               here + ".id")
         seen.append(task["id"])
         _need(isinstance(task["model"], str) and task["model"] in BATCH_MODELS, here + ".model")
-        _need(isinstance(task["files"], list) and bool(task["files"]), here + ".files")
+        # Empty: the files are not known, or the task is not parallel; such a task is always alone in its batch.
+        _need(isinstance(task["files"], list) and (bool(task["files"]) or (schema > 1 and len(tasks) == 1)),
+              here + ".files")
         for number, item in enumerate(task["files"]):
             _scanned(item, f"{here}.files[{number}]")
             _need(normalize_path(item) == item and batch_path_ok(item), f"{here}.files[{number}]")
@@ -1351,6 +1392,8 @@ def validate_batch(batch, path: str) -> None:
         files += task["files"]
         _need(task["result"] is None if batch["ended_at"] is None else task["result"] in BATCH_RESULTS,
               here + ".result")
+        if schema > 1:
+            _need(task["code"] is None or task["code"] in TASK_CODES, here + ".code")
     warnings = batch["warnings"]
     _need(isinstance(warnings, list) and all(w in BATCH_WARNINGS for w in warnings)
           and len(set(warnings)) == len(warnings), path + ".warnings")
@@ -1359,7 +1402,8 @@ def validate_batch(batch, path: str) -> None:
 def validate_batches(data) -> dict:
     _keys(data, BATCHES_KEYS, "(top level)")
     _need(data["tool"] == "sdd-drive", "tool")
-    _need(_is_int(data["schema"]) and data["schema"] == 1, "schema")
+    schema = data["schema"]
+    _need(_is_int(schema) and schema in (1, BATCHES_SCHEMA), "schema")
     _need(isinstance(data["runs"], list), "runs")
     seen: set[int] = set()
     for index, run in enumerate(data["runs"]):
@@ -1374,10 +1418,15 @@ def validate_batches(data) -> dict:
     last_id = 0
     for index, batch in enumerate(data["batches"]):
         path = f"batches[{index}]"
-        validate_batch(batch, path)
+        validate_batch(batch, path, schema)
         _need(batch["id"] > last_id, path + ".id")
         last_id = batch["id"]
     _need(sum(1 for b in data["batches"] if b["ended_at"] is None) <= 1, "batches")
+    if schema == 1:
+        data["schema"] = BATCHES_SCHEMA
+        for batch in data["batches"]:
+            for task in batch["tasks"]:
+                task["code"] = None
     return data
 
 
@@ -1403,8 +1452,7 @@ def load_batches(root: Path) -> dict:
 
 def save_batches(root: Path, data: dict) -> None:
     ensure_own_dir(root)
-    validate_batches(json.loads(dumps(data)))
-    atomic_write(batches_path(root), dumps(data))
+    atomic_write(batches_path(root), dumps(validate_batches(json.loads(dumps(data)))))
 
 
 def close_batches(data: dict) -> None:
@@ -1456,7 +1504,9 @@ def batch_report(root: Path, attempt: dict | None) -> dict:
     except Unreadable:
         return {"batches": None, "unbatched": None}
     batches = [{"id": b["id"], "remaining_percent": b["remaining_percent"], "cap": b["cap"],
-                "tasks": [{key: t[key] for key in ("id", "model", "result")} for t in b["tasks"]],
+                "tasks": [{"id": t["id"], "tool": attempt["tool"],
+                           "model": t["model"] if attempt["tool"] == "claude" else attempt["model"],
+                           "result": t["result"], "code": t["code"]} for t in b["tasks"]],
                 "warnings": b["warnings"]}
                for b in data["batches"] if b["attempt"] == attempt["id"]]
     run = next((r for r in data["runs"] if r["attempt"] == attempt["id"]), None)
@@ -1650,7 +1700,7 @@ def command_batch_start(io: Io, options: dict) -> int:
         "id": number, "attempt": attempt["id"], "started_at": utc_now(), "ended_at": None,
         "remaining_percent": remaining, "cap": cap, "head": head(root) if git else None,
         "branch": current_branch(root) if git else None, "tasks_hash": tasks_hash(root, attempt["spec"]),
-        "tasks": [dict(t, result=None) for t in launch], "warnings": [],
+        "tasks": [dict(t, result=None, code=None) for t in launch], "warnings": [],
     })
     save_batches(root, data)
     return io.emit({"batch": number, "remaining_percent": remaining, "cap": cap, "launch": launch,
@@ -2093,13 +2143,14 @@ def command_brief(io: Io, options: dict) -> int:
 # --------------------------------------------------------------------- run
 
 
-def new_attempt(state: dict, spec: str, phase: str, session_id: str, resume: bool, model: str, reason: str,
-                auto: bool) -> dict:
+def new_attempt(state: dict, spec: str, phase: str, session_id: str | None, resume: bool, model: str, reason: str,
+                auto: bool, tool: str = "claude", handover: bool = False) -> dict:
     last_id = state["attempts"][-1]["id"] if state["attempts"] else 0
     attempt = {key: None for key in ATTEMPT_KEYS}
     attempt.update({
         "id": last_id + 1, "spec": spec, "phase": phase, "session_id": session_id, "resume": resume, "model": model,
         "model_used": [], "reason": reason, "started_at": utc_now(), "auto": auto, "permission_denials": [],
+        "tool": tool, "handover": handover,
     })
     state["attempts"].append(attempt)
     return attempt
@@ -2158,7 +2209,7 @@ def command_run(io: Io, options: dict) -> int:
         session_id = nxt["session_id"] if continuing else str(uuid.uuid4())
         attempt = new_attempt(state, spec, phase, session_id, continuing, model, reason, auto=False)
         token = str(uuid.uuid4())
-        state["launch"] = {"token": token, "at": utc_now()}
+        state["launch"] = {"token": token, "at": utc_now(), "fallback_model": None}
         save_state(root, state)
         first_id = attempt["id"]
         launched = start_driver(root, token)
@@ -2706,7 +2757,9 @@ def attempt_view(root: Path, attempt: dict) -> dict:
         "phase": attempt["phase"],
         "outcome": attempt["outcome"],
         "auto": attempt["auto"],
+        "handover": attempt["handover"],
         "counts_as_failure": attempt["outcome"] in FAILURE_OUTCOMES,
+        "tool": attempt["tool"],
         "model": attempt["model"],
         "model_used": attempt["model_used"],
         "reason": attempt["reason"],
@@ -2895,10 +2948,11 @@ def command_finalize(io: Io, options: dict) -> int:
         save_state(root, state)
     finally:
         lock.release()
-    output = {"spec": None, "phase": None, "model": None, "started_at": None, "outcome": None, "auto_resume": None,
+    output = {"spec": None, "phase": None, "tool": None, "model": None, "started_at": None, "outcome": None, "auto_resume": None,
               "state_after": None}
     if last is not None:
-        output.update({key: last[key] for key in ("spec", "phase", "model", "started_at", "outcome", "auto_resume")})
+        output.update({key: last[key] for key in ("spec", "phase", "tool", "model", "started_at", "outcome",
+                                                  "auto_resume")})
         if (root / "specs" / last["spec"]).is_dir():
             row = Context(root, state).spec_state(last["spec"])
             output["state_after"] = {key: row[key] for key in ("state", "next_phase", "tasks_total", "tasks_open")}
