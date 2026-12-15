@@ -135,7 +135,8 @@ TEMPLATE_MARKERS = {"constitution": ("[PROJECT_NAME]", "[PRINCIPLE_1_NAME]"), "s
 
 
 def dumps(data) -> bytes:
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    """JSON in UTF-8; a byte of a file name that is not valid UTF-8 becomes a JSON escape that loads back unchanged."""
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8", errors="backslashreplace")
 
 
 def normalize_newlines(data: bytes) -> bytes:
@@ -216,6 +217,17 @@ def encodable(path: str) -> bool:
 def printable(path: str) -> str:
     """The path with any invalid byte written as an escape, so that it can be output as UTF-8."""
     return path.encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def printable_data(value):
+    """The data of an output with every string printable, names that came from the file system included."""
+    if isinstance(value, str):
+        return printable(value)
+    if isinstance(value, dict):
+        return {printable_data(key): printable_data(entry) for key, entry in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [printable_data(entry) for entry in value]
+    return value
 
 
 def git_list(root: Path, *args: str) -> list[str] | None:
@@ -536,6 +548,8 @@ def summary_of(readable: dict[str, int], skipped: list[tuple[str, str]]) -> dict
 
 def scope_problem(root: Path, scan: Scan, scope: str) -> str | None:
     """Why a --scope path cannot be used, or None."""
+    if not encodable(scope):
+        return f"the scope {scope!r} is not valid UTF-8"
     problem = path_problem(scope)
     if problem:
         return f"the scope {scope!r} {problem}"
@@ -583,6 +597,9 @@ def read_documents(old: Path) -> tuple[list[dict], list[dict]]:
                 candidates.append(("spec", f"{SPECS_DIR}/{entry.name}/spec.md"))
     documents, irregular = [], []
     for kind, rel in candidates:
+        if not encodable(rel):
+            irregular.append({"path": printable(rel), "why": "encoding"})
+            continue
         full = old / rel
         try:
             info = full.lstat()
@@ -1193,6 +1210,7 @@ class Io:
         self.stderr = stderr
 
     def emit(self, data: dict, code: int = EXIT_OK) -> int:
+        data = printable_data(data)
         self.stdout.write(dumps(data))
         if "error" in data:
             self.stderr.write((data["error"] + "\n").encode("utf-8"))
@@ -1404,7 +1422,8 @@ def command_show(io: Io, options: dict) -> int:
         if path not in readable:
             category = excluded_category(path)
             if category is None:
-                category = next((c for c, p in old.scan.skipped if path == p or path.startswith(p + "/")), None)
+                shown = printable(path)  # the exclusions are recorded in this form
+                category = next((c for c, p in old.scan.skipped if shown == p or shown.startswith(p + "/")), None)
             if category is None:
                 if path in old.scan.within(scopes)[0]:
                     category = "too-large"
@@ -1495,9 +1514,12 @@ def read_stdin_json(io: Io):
     if isinstance(raw, str):
         raw = raw.encode("utf-8")
     try:
-        return json.loads(raw.decode("utf-8-sig"))
+        data = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         raise Invalid("(top level)", "is not JSON in UTF-8") from None
+    if not encodable(json.dumps(data, ensure_ascii=False)):
+        raise Invalid("(top level)", "holds text that cannot be written as UTF-8")
+    return data
 
 
 def evidence_paths(progress: dict) -> set[str]:
@@ -1779,6 +1801,8 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdin=None, st
         command, options = parse_args(argv)
     except Usage:
         return io.fail(USAGE, "usage")
+    if options["old"] is not None and not encodable(options["old"]):
+        return io.fail("the path given with --old is not valid UTF-8", "usage")
     missing = neighbours()
     if missing:
         return io.fail(DEPENDENCY.format(", ".join(missing)), "dependency", EXIT_STATE, missing=missing)

@@ -102,3 +102,12 @@
 - **Alternatives considered**: 在 CI 執行真正的 Claude 對話（需要憑證、費用且結果不固定）。
 
 - 實作前基準（2026-12-15，Linux）：2480 passed、9 skipped。
+
+## R13 不是有效 UTF-8 的名稱（T059、T063）
+
+- **Decision**: 名稱不是有效 UTF-8 的 spec 資料夾列入 `irregular`（`encoding`）；`show` 的路徑與不可讀檔案相同，回報 `not-readable`；
+  `--old` 與 `--scope` 回報 `usage`。輸出前統一把無法編碼的位元組寫成 `\udcXX` 文字；進度檔則用 JSON 跳脫，讀回時名稱不變。
+  `save` 的輸入含無法編碼的文字時為 `invalid`。
+- **Rationale**: 在單一輸出點處理，任何指令都不會因名稱而沒有 JSON；參數本身無法使用，不是舊專案不存在，所以 `--old` 用 `usage`，
+  不用 `old-missing`。
+- **Alternatives considered**: 每個指令各自處理（容易遺漏）；新增 reason（contract 已有的足夠）。

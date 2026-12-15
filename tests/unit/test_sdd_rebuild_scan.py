@@ -6,6 +6,7 @@ time; none is a real credential.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -281,3 +282,96 @@ def test_a_fifo_is_ignored_and_never_opened(sdd_rebuild, tmp_path):
     assert result.code == 0
     assert "pipe" not in [f["path"] for f in result.out["files"]]
     assert result.out["skipped"]["ignored"] >= 1
+
+
+def add_spec_not_utf8(project: Path) -> None:
+    """specs/002-<byte 0xff>/spec.md; skips the test where the platform cannot create such a name."""
+    folder = os.path.join(os.fsencode(project), b"specs", b"002-\xff")
+    try:
+        os.makedirs(folder)
+        with open(os.path.join(folder, b"spec.md"), "wb") as handle:
+            handle.write(SPEC.encode("utf-8"))
+    except OSError:
+        pytest.skip("the platform cannot create a file name that is not UTF-8")
+
+
+def assert_encodable(result) -> None:
+    """Every string of the output, once loaded, can be written as UTF-8 again."""
+    json.dumps(result.out, ensure_ascii=False).encode("utf-8")
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_a_spec_folder_that_is_not_utf8_is_irregular(sdd_rebuild, tmp_path, git):
+    old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC})
+    add_spec_not_utf8(old)
+    new = make_rebuild_new(tmp_path)
+
+    check = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    assert check.code == 0
+    assert_encodable(check)
+    assert check.out["old"]["irregular"] == [{"path": "specs/002-\\udcff/spec.md", "why": "encoding"}]
+    assert [d["path"] for d in check.out["old"]["documents"]] == [
+        ".specify/memory/constitution.md", "specs/001-alpha/spec.md"]
+
+    files = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    assert files.code == 0
+    assert_encodable(files)
+    assert not any("002-" in f["path"] for f in files.out["files"])
+
+    saved = run_rebuild(sdd_rebuild, new, "save", stdin=keep_all_progress(old, ["001-alpha"]))
+    assert saved.code == 0
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_arguments_that_are_not_utf8_are_refused_with_a_reason(sdd_rebuild, tmp_path, git):
+    old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC})
+    add_spec_not_utf8(old)
+    new = make_rebuild_new(tmp_path)
+    for args, reason, category in (
+        (("show", "specs/002-\udcff/spec.md", "--old", str(old)), "not-readable", "ignored"),
+        (("show", "gone-\udcff.txt", "--old", str(old)), "not-readable", "missing"),
+        (("files", "--scope", "specs/002-\udcff", "--old", str(old)), "usage", None),
+        (("check", "--old", str(tmp_path / "old-\udcff")), "usage", None),
+        (("files", "--old", str(tmp_path / "old-\udcff")), "usage", None),
+        (("show", "README.md", "--old", str(tmp_path / "old-\udcff")), "usage", None),
+    ):
+        result = run_rebuild(sdd_rebuild, new, *args)
+        assert (result.code, result.out["reason"], result.out.get("category")) == (1, reason, category), args
+        assert_encodable(result)
+
+
+def test_an_old_project_that_resolves_to_a_path_that_is_not_utf8_is_shown(sdd_rebuild, tmp_path):
+    holder = os.path.join(os.fsencode(tmp_path), b"holder-\xff")
+    try:
+        os.mkdir(holder)
+        (tmp_path / "link").symlink_to(os.fsdecode(holder), target_is_directory=True)
+    except OSError:
+        pytest.skip("the platform cannot create such a folder or link")
+    make_rebuild_old(Path(os.fsdecode(holder)), name="old", specs={"001-alpha": SPEC})
+    new = make_rebuild_new(tmp_path)
+    result = run_rebuild(sdd_rebuild, new, "check", "--old", str(tmp_path / "link" / "old"))
+    assert result.code == 0
+    assert_encodable(result)
+    assert result.out["old"]["path"].endswith("holder-\\udcff/old")
+
+
+def test_a_new_project_with_a_spec_folder_that_is_not_utf8_still_gets_json(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-alpha": SPEC})
+    new = make_rebuild_new(tmp_path)
+    add_spec_not_utf8(new)
+    progress = keep_all_progress(old, ["001-alpha"])
+    assert run_rebuild(sdd_rebuild, new, "save", stdin=progress).code == 0
+    check = run_rebuild(sdd_rebuild, new, "check")
+    assert check.code == 0 and check.out["changed"] == []
+    assert_encodable(check)
+    claim = run_rebuild(sdd_rebuild, new, "claim", "bad-\udcff")
+    assert claim.code == 1 and claim.out["reason"] == "no-progress"
+
+
+def test_progress_text_that_cannot_be_utf8_is_invalid(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-alpha": SPEC})
+    new = make_rebuild_new(tmp_path)
+    progress = {**keep_all_progress(old, ["001-alpha"]), "old_project": "old-\ud800"}
+    result = run_rebuild(sdd_rebuild, new, "save", stdin=json.dumps(progress))
+    assert result.code == 1 and result.out["reason"] == "invalid"
+    assert not (new / ".specify" / "sdd-rebuild").exists()
