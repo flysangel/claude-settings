@@ -142,3 +142,7 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 - 以下需維護者或 push 後才能完成，不列為任務：quickstart.md 的人工驗收 1–7（會用掉外部工具額度，每個工具各做一次第 1 項，並在 Windows 重複第 1、2 項）；push 後確認 `ubuntu-latest` 與 `windows-latest` 的 CI `test` job 通過。
 - 人工驗收若出現 `no-start`、`no-work` 或第 3 項被判為做失敗，依 quickstart.md 調整 research.md 的 D5、D7、D8。
 - 因 `SD` 與 SKILL.md 為單一檔案，故 [P] 僅用於不同檔案的任務。
+
+## Phase 9: Convergence
+
+- [ ] T033 讓 `home/skills/sdd-drive/scripts/sdd_drive.py` 的 `command_watch` 在 driver 仍持有鎖而紀錄暫時讀不到時繼續等待：它在進入 `watch_loop` 前直接呼叫 `read_records`，會立刻回報 `conflict` 或 `state-unreadable`；並在 `tests/unit/test_sdd_drive_external.py` 新增以 `watch` 指令接手時的測試 per plan: research.md 實作時的補充決定「工具執行中改壞紀錄」 (partial)
