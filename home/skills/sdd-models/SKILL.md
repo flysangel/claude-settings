@@ -40,23 +40,38 @@ has to be installed, then stop.
 
 ## 1. Start
 
-Look at the arguments first:
-
-- none: continue below
-- `exclude` or `include`: go to step 6, "Exclude or include a project"
-- anything else: run nothing, explain the usage (`/sdd-models`, `/sdd-models exclude`,
-  `/sdd-models include`) and stop
+When the argument is anything other than `exclude` or `include`, run nothing: explain the
+usage (`/sdd-models`, `/sdd-models exclude`, `/sdd-models include`) and stop.
 
 Run `check`. It only reads, calls no model, and may take up to a minute because it asks
-the tools for their models.
+the tools for their models. When `reason` is `dependency`, say that the sdd-grill skill is
+not installed next to this one and has to be deployed again, then stop. When it is
+`os-error`, report `error` and stop.
 
-When `reason` is `dependency`, say that the sdd-grill skill is not installed next to this
-one and has to be deployed again, then stop. When it is `os-error`, report `error` and stop.
+Then look at `config.state`:
+
+- `conflict`: something this skill did not create is at `config.path`. Report that path,
+  ask the maintainer to move it away themselves, and stop. You MUST NOT overwrite, move or
+  delete it.
+- `invalid`: the settings are damaged. Explain that `reset` backs up the file, empties the
+  model list and keeps only the excluded projects that are still valid. Only after the
+  maintainer agrees, run `reset`, report `backup`, and start again from `check`. When
+  `dropped_exclusions` is not 0 (`null` means it could not be counted), warn that some
+  projects may no longer be excluded and have to be marked again with
+  `/sdd-models exclude`. When the maintainer does not agree, say that nothing was changed
+  and stop.
+- `absent` or `valid`: continue.
+
+With the argument `exclude` or `include`, go to step 6. Otherwise continue with step 2.
 
 ## 2. Show the current settings
 
-When `config.state` is `valid`, list the current models in priority order, the excluded
-projects, and whether this project is excluded.
+When `config.state` is `valid`, first list the current models in priority order, the
+excluded projects, and whether this project is excluded (`project`). When
+`project.excluded` is `null`, say that this is not known; never call the project allowed.
+
+When `selectable_found` is 0, say that this machine has no usable tool other than Claude,
+so `/sdd-drive` will use only Claude. Do not install anything, and stop.
 
 ## 3. Explain and choose
 
@@ -152,7 +167,7 @@ project is now Claude only (when `changed` is false, that it already was). Say t
 worktrees and clones with the same history are covered too, and that other projects are
 not affected.
 
-**`include`**: first run `check`, and decide from `project`:
+**`include`**: decide from `project` in the output of `check`:
 
 - `project.excluded` is false: say the project is not excluded, change nothing and stop.
 - `project.state` is `unknown`: say the project could not be identified and nothing was
@@ -173,7 +188,7 @@ When the command ends with a `reason`:
 | `still-excluded` | The project's own entry, if there was one, was removed (`changed`), but the folder in `project.excluded_by.path` still excludes it. Name that folder and let the maintainer decide whether to run `/sdd-models include` there; never do so on your own. |
 | `project-unknown` | The project could not be identified and nothing was changed. Never describe it as allowed. |
 | `conflict` | The settings path holds something this skill did not create. Nothing was written; ask the maintainer to move it away themselves. |
-| `invalid` | Nothing was written. Go through the handling of invalid settings in step 1 by asking the maintainer to run `/sdd-models` first. |
+| `invalid` | The settings became invalid after `check`. Nothing was written; handle it as in step 1. |
 | `os-error` | Report `error`. Nothing was written. |
 
 Stop after the report. Do not go on to choose models.

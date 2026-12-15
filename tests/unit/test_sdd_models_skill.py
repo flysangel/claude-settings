@@ -144,8 +144,27 @@ def test_steps_come_in_the_contract_order():
 def test_step_1_checks_first_and_routes_the_arguments():
     one = step(body_text(), 1)
 
-    in_order(one, "`exclude` or `include`: go to step 6", "anything else: run nothing", "Run `check`")
+    in_order(one, "anything other than `exclude` or `include`, run nothing", "Run `check`", "`config.state`",
+             "With the argument `exclude` or `include`, go to step 6")
     assert "`dependency`" in one and "`os-error`" in one
+
+
+def test_step_1_stops_on_a_conflict_and_resets_only_after_agreement():
+    one = step(body_text(), 1)
+
+    in_order(one, "- `conflict`:", "`config.path`", "and stop", "MUST NOT overwrite, move or delete it",
+             "- `invalid`:", "backs up the file", "empties the model list", "still valid",
+             "Only after the maintainer agrees, run `reset`", "start again from `check`", "`dropped_exclusions` is not 0",
+             "nothing was changed and stop")
+
+
+def test_step_2_shows_the_current_settings_before_anything_is_chosen():
+    body = body_text()
+
+    in_order(step(body, 2), "`config.state` is `valid`", "models in priority order", "excluded projects",
+             "`project.excluded` is `null`", "`selectable_found` is 0", "`/sdd-drive` will use only Claude",
+             "Do not install anything, and stop")
+    assert "which models to use" not in body[: body.index("## 3. ")]
 
 
 def test_step_3_explains_the_vendor_before_the_choice():
@@ -206,7 +225,7 @@ def test_step_6_asks_before_include_and_covers_the_reasons():
         'sdd_models.py" exclude',
         "only restricts",
         "worktrees and clones",
-        "first run `check`",
+        "decide from `project` in the output of `check`",
         "`project.excluded`",
         "`project.state` is `unknown`",
         "`project.excluded_by`",
