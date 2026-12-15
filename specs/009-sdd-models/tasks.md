@@ -73,7 +73,7 @@ SKILL.md、README、假工具與內容檢查測試各自是不同檔案，可平
 
 ## Phase 6: Polish
 
-- [ ] T020 [P] 更新 repo 根目錄 `README.md`：目前狀態與新增 `/sdd-models` 一節（用法、設定檔、排除）
+- [X] T020 [P] 更新 repo 根目錄 `README.md`：目前狀態與新增 `/sdd-models` 一節（用法、設定檔、排除）
 - [ ] T021 執行 `uv run --with pytest pytest`，修正失敗；確認既有測試（含 `tests/unit/test_deploy.py`）涵蓋或不受新增 skill 影響，必要時調整 `tests/unit/test_sdd_models.py`
 
 ## Dependencies & Execution Order

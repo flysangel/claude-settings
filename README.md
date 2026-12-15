@@ -5,8 +5,8 @@
 
 > **目前狀態**：部署工具（spec 001）已合併進 `main`，Linux 與 Windows 的 CI 都通過，下方的指令已可使用。
 > `home/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
-> `sdd-export` skill（spec 006）、`sdd-rebuild` skill（spec 007）與 `sdd-drive` skill（spec 008）；`CLAUDE.md` 引用的
-> 6 個 SDD skill 都已提供。
+> `sdd-export` skill（spec 006）、`sdd-rebuild` skill（spec 007）、`sdd-drive` skill（spec 008）與 `sdd-models` skill（spec 009）；
+> `CLAUDE.md` 引用的 6 個 SDD skill 都已提供（`sdd-models` 只由維護者啟動，`CLAUDE.md` 不引用它）。
 
 ## 安裝與更新
 
@@ -136,6 +136,21 @@ Windows PowerShell：
 每份 spec 一個分支、後一份疊在前一份之上；子 session 會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
 要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、Claude Code（`claude -p`）與 `uv`。
 細節見 [home/skills/sdd-drive/README.md](home/skills/sdd-drive/README.md)。
+
+## 選擇 /sdd-drive 可用的其他模型
+
+| 指令 | 作用 |
+|---|---|
+| `/sdd-models` | 列出已安裝的 `agy` 與 `copilot` 的模型，由你挑選並排定優先順序，測試通過的才寫入設定檔 |
+| `/sdd-models exclude` | 把目前專案標記為只用 Claude，不會把它的程式碼交給其他模型 |
+| `/sdd-models include` | 取消目前專案自己的標記 |
+
+測試會實際呼叫模型並用掉該工具的額度，只寫入通過的模型。
+設定檔是 `~/.claude/sdd-models.json`，每台機器一份、不入庫。
+使用其他模型會把專案的程式碼傳給該工具的廠商；不能外傳的專案請執行 `/sdd-models exclude`。
+目前的 `/sdd-drive` 還不會讀取這份設定，這屬於 spec 010。
+前置需求：`uv`、同時部署 `sdd-grill`、已安裝並自行登入 `agy` 或 `copilot`。
+細節見 [home/skills/sdd-models/README.md](home/skills/sdd-models/README.md)。
 
 ## 部署工具的結束碼
 
