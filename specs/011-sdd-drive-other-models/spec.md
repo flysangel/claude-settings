@@ -76,6 +76,21 @@
 2. **Given** 沒有設定檔，**When** 輸入 `/sdd-drive`，**Then** 全部階段由 Claude 執行，行為與 `specs/008-sdd-drive` 相同。
 3. **Given** 設定檔損壞，**When** 輸入 `/sdd-drive`，**Then** 不開任何子 session，停止並請維護者重新執行 `/sdd-models`。
 
+### User Story 5 - 其他模型也平行執行任務 (Priority: P2)
+
+tasks.md 中標 `[P]` 且可同時進行的任務，交給其他模型時也分批同時執行，規則與 Claude 一致。
+
+**Why this priority**: 依序執行也能完成工作並節省 Claude 用量；平行執行是為了縮短時間。
+
+**Independent Test**: 以兩個改不同檔案的 `[P]` 任務執行，確認由其他模型同時執行；再以兩個會改同一個檔案的任務執行，確認沒有同時執行。
+
+**Acceptance Scenarios**:
+
+1. **Given** 有多個可同時進行的 `[P]` 任務且由其他模型執行，**When** 執行 implement，**Then** 同時啟動多個外部工具，各做一個任務，數量不超過上限。
+2. **Given** 查不到該工具的剩餘用量，**When** 啟動一批任務，**Then** 上限為 2 個，並在回報註明查不到用量。
+3. **Given** 同一批中有任務做失敗，**When** 其他任務仍在執行，**Then** 讓它們做完並保留完成的任務，不開始新任務，之後停止整個流程並回報。
+4. **Given** 同一批執行中模型變得不能用，**When** 換手，**Then** 只有未完成的任務由下一個模型或 Claude 繼續。
+
 ### Edge Cases
 
 - 設定檔列出的工具已被移除：視為不能用，改用下一個模型或 Claude。
@@ -101,8 +116,14 @@
 - **FR-013**: implement 是否完成 MUST 由腳本依檔案的實際狀態與測試判定，MUST NOT 採信模型的說法。
 - **FR-014**: 流程開始時 MUST 回報設定的模型，以及本專案是否被排除。
 - **FR-015**: 每次 implement MUST 回報使用的工具、模型與選擇的理由；改用下一個模型或 Claude 時 MUST 說明原因。
-- **FR-016**: 本功能在 Windows 與 Linux MUST 有相同的行為，且 MUST 有在兩個平台的 CI 上通過的自動測試。
-- **FR-017**: `sdd-drive` 的 skill 文件 MUST 維持英文，其繁體中文 README MUST 更新以說明本功能。
+- **FR-016**: 其他模型執行 implement 時，MUST 依 `specs/009-sdd-drive-parallel-tasks` 的規則平行執行：只有標 `[P]` 且可同時進行的任務同時執行，
+  每個外部工具各做一個任務；沒有標 `[P]` 或會改到同一個檔案的任務 MUST NOT 同時執行。執行任務的外部工具 MUST NOT 勾選 tasks.md 或 commit。
+- **FR-017**: 同時執行的外部工具上限 MUST 使用 009 FR-006 的對照表，依該工具自己的剩餘用量比例決定，並在每批啟動前重新計算；
+  查不到該工具的剩餘用量時，上限 MUST 為 2 個，且回報 MUST 註明。MUST NOT 以 Claude 的用量計算其他工具的上限。
+- **FR-018**: 同一批中有任務做失敗時，MUST 讓已在執行的任務做完，保留並記錄完成的任務，MUST NOT 開始新任務，之後依 FR-007 停止。
+- **FR-019**: 回報 MUST 列出其他模型執行的每一批任務、採用的上限、當時的剩餘用量，以及各任務使用的工具與模型。
+- **FR-020**: 本功能在 Windows 與 Linux MUST 有相同的行為，且 MUST 有在兩個平台的 CI 上通過的自動測試。
+- **FR-021**: `sdd-drive` 的 skill 文件 MUST 維持英文，其繁體中文 README MUST 更新以說明本功能。
 
 ### Key Entities
 
@@ -121,12 +142,15 @@
 - **SC-004**: 換手後被重做的已完成任務數為 0，該 spec 的失敗次數與換手前相同。
 - **SC-005**: 其他模型做失敗後，編號在該 spec 之後的 spec 被開始處理的數量為 0。
 - **SC-006**: 100% 的 implement 回報都列出工具、模型與理由。
+- **SC-007**: 會改到同一個檔案的任務被同時執行的次數為 0；同時執行的外部工具數量超過上限的次數為 0。
 
 ## Assumptions
 
-- 依賴 `specs/008-sdd-drive`（被擴充的功能）與 `specs/010-sdd-models`（產生設定檔）。008 的 spec 不修改；本 spec 沒有提到的行為依 008。
+- 依賴 `specs/008-sdd-drive`（被擴充的功能）、`specs/009-sdd-drive-parallel-tasks`（平行執行的規則）與 `specs/010-sdd-models`（產生設定檔）。
+  008 與 009 的 spec 不修改；本 spec 沒有提到的行為依 008 與 009。由 Claude 執行的 implement 依 009，不受本功能影響。
 - 本功能的目的是節省 Claude 用量，不是只在用量上限時備援，也不是為了取得第二意見。
 - Claude 不必放進清單，永遠是最後的備援。
 - 留給 plan 決定：claude、agy、copilot 各自如何啟動與取得結果。
 - 留給 plan 決定：如何辨別「不能用」與「做失敗」。
 - 留給 plan 決定：外部工具的權限與時間限制。
+- 留給 plan 決定：由誰協調外部工具的平行執行、勾選任務與 commit，以及各工具的剩餘用量能否查得。
