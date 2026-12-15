@@ -290,6 +290,18 @@ def test_new_evidence_must_be_readable_and_old_evidence_is_not_rechecked(sdd_reb
     assert save(sdd_rebuild, new, added).out["reason"] == "source"
 
 
+def test_too_large_scope_accepts_only_documents_as_new_evidence(sdd_rebuild, tmp_path, monkeypatch):
+    monkeypatch.setattr(sdd_rebuild, "MAX_FILES", 3)
+    old = make_rebuild_old(tmp_path, constitution=None, specs={}, extra={f"src/f{i}.py": "x\n" for i in range(6)})
+    new = make_rebuild_new(tmp_path)
+    shown = run_rebuild(sdd_rebuild, new, "show", "src/f1.py", "--old", str(old))
+    assert shown.out["reason"] == "not-readable" and shown.out["category"] == "too-large"
+    assert save(sdd_rebuild, new, derived_progress(old, ["src/f1.py"])).out["reason"] == "invalid"
+    narrowed = derived_progress(old, ["src/f1.py"])
+    narrowed["scope"] = {"derive": True, "paths": ["src/f1.py"]}
+    assert save(sdd_rebuild, new, narrowed).code == 0
+
+
 def derived_progress(old, evidence, status="evidenced", doubts=None):
     return {
         "schema": 2, "tool": "sdd-rebuild", "old_project": str(old), "language": "zh-TW", "phase": "deciding",
@@ -527,6 +539,20 @@ def test_late_governance_rules_may_be_appended_with_no_source(sdd_rebuild, pair)
     sourced = confirmed(progress)
     sourced["target"]["governance"].append({"id": "extra2", "title": "Extra", "from": ["principles"], "changes": []})
     assert save(sdd_rebuild, new, sourced).out["reason"] in ("frozen", "invalid")
+
+
+def test_target_items_without_a_source_are_rejected_before_confirming(sdd_rebuild, pair):
+    old, new = pair
+    progress = start(sdd_rebuild, old, new)
+    for section in ("principles", "features", "governance"):
+        bad = copy.deepcopy(progress)
+        entry = {"id": "fresh", "title": "Fresh", "from": [], "changes": []}
+        if section == "features":
+            entry.update({"depends_on": [], "existing_spec": None, "spec_dir": None, "reviewed": False})
+        bad["target"][section].append(entry)
+        result = save(sdd_rebuild, new, bad)
+        assert result.out["reason"] == "invalid"
+        assert result.out["path"].endswith(".from")
 
 
 # ------------------------------------------------------ claim and the rest

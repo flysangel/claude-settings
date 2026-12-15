@@ -848,6 +848,9 @@ def validate_progress(data) -> dict:
             if entry["id"] in seen:
                 raise Invalid(f"{where}.id", f'"{entry["id"]}" is used twice in the target')
             seen.append(entry["id"])
+            if not entry["from"] and (section != "governance" or data["phase"] != "confirmed"):
+                raise Invalid(f"{where}.from", "needs at least one item"
+                              if section != "governance" else "may be empty only for a governance rule added after confirmed")
             for index, source in enumerate(entry["from"]):
                 if source not in kinds:
                     raise Invalid(f"{where}.from[{index}]", f'"{source}" is not an item')
@@ -1297,6 +1300,14 @@ def usable_old(io: Io, options: dict, saved: dict | None) -> tuple[OldProject | 
     return old, None
 
 
+def readable_within(scan: "Scan", scopes: list[str]) -> dict[str, int]:
+    """The files that may be opened under the scopes: when they are still too large, only the canonical documents."""
+    readable, skipped = scan.within(scopes)
+    if summary_of(readable, skipped)["too_large"]:
+        return {path: size for path, size in readable.items() if always_read(path)}
+    return readable
+
+
 def command_files(io: Io, options: dict) -> int:
     _, saved = load_progress(io.root)
     old, failure = usable_old(io, options, saved)
@@ -1309,8 +1320,7 @@ def command_files(io: Io, options: dict) -> int:
             return io.fail(problem, "usage")
     readable, skipped = old.scan.within(scopes)
     summary = summary_of(readable, skipped)
-    if summary["too_large"]:
-        readable = {path: size for path, size in readable.items() if always_read(path)}
+    readable = readable_within(old.scan, scopes)
     files = []
     for path, size in sorted(readable.items()):
         try:
@@ -1337,13 +1347,16 @@ def command_show(io: Io, options: dict) -> int:
         if old is None:
             return failure
         scopes = saved["scope"]["paths"] if saved and saved["scope"]["derive"] else []
-        readable, _ = old.scan.within(scopes)
+        readable = readable_within(old.scan, scopes)
         if path not in readable:
             category = excluded_category(path)
             if category is None:
                 category = next((c for c, p in old.scan.skipped if path == p or path.startswith(p + "/")), None)
             if category is None:
-                category = "outside-scope" if path in old.scan.readable else "missing"
+                if path in old.scan.within(scopes)[0]:
+                    category = "too-large"
+                else:
+                    category = "outside-scope" if path in old.scan.readable else "missing"
             return io.fail(f"{path} is not a readable file of the old project ({category})", "not-readable",
                            path=path, category=category)
         try:
@@ -1499,7 +1512,7 @@ def command_save(io: Io, options: dict) -> int:
         if old.state != "ok":
             return io.fail(SOURCE, "source")
         scopes = progress["scope"]["paths"] if progress["scope"]["derive"] else []
-        readable, _ = old.scan.within(scopes)
+        readable = readable_within(old.scan, scopes)
         for path in sorted(new_evidence):
             if path not in readable:
                 return io.fail(f"the evidence {path} is not a readable file of the old project", "invalid",
