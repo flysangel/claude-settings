@@ -138,7 +138,7 @@ def test_steps_come_in_the_contract_order():
     assert numbers == sorted(numbers)
     assert body.index("## General rules") < body.index("## 1. ")
     in_order(body, "## 1. Start", "## 2. Show the current settings", "## 3. Explain and choose",
-             "## 4. Confirm the test", "## 5. Report")
+             "## 4. Confirm the test", "## 5. Report", "## 6. Exclude or include a project")
 
 
 def test_step_1_checks_first_and_routes_the_arguments():
@@ -196,6 +196,30 @@ def test_step_5_reports_every_code_and_the_all_failed_case():
     assert "sign in to that tool themselves" in five
     assert "`all-failed`" in five and "settings were not changed" in five
     assert "Do not run `apply` again on your own" in five
+
+
+def test_step_6_asks_before_include_and_covers_the_reasons():
+    six = step(body_text(), 6)
+
+    in_order(
+        six,
+        'sdd_models.py" exclude',
+        "only restricts",
+        "worktrees and clones",
+        "first run `check`",
+        "`project.excluded`",
+        "`project.state` is `unknown`",
+        "`project.excluded_by`",
+        "ask once for confirmation",
+        'sdd_models.py" include',
+        "nothing was changed and stop",
+        "other projects are not affected",
+        "Do not go on to choose models",
+    )
+    for reason in ("still-excluded", "project-unknown", "conflict", "invalid", "os-error"):
+        assert f"`{reason}`" in six, reason
+    assert "never do so on your own" in six
+    assert "Never describe it as allowed" in six
 
 
 def test_skill_is_english_without_emails_paths_or_secrets():

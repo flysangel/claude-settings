@@ -141,3 +141,39 @@ were run, but their result was not saved. When the command printed no JSON (it w
 timed out), say that the test did not finish and its result is not known.
 
 Do not run `apply` again on your own. Stop after the report.
+
+## 6. Exclude or include a project
+
+Work on the project of the current directory. Look at which argument was given.
+
+**`exclude`**: run `uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_models.py" exclude`. No
+confirmation is needed, because it only restricts. Report `project.path` and that the
+project is now Claude only (when `changed` is false, that it already was). Say that its
+worktrees and clones with the same history are covered too, and that other projects are
+not affected.
+
+**`include`**: first run `check`, and decide from `project`:
+
+- `project.excluded` is false: say the project is not excluded, change nothing and stop.
+- `project.state` is `unknown`: say the project could not be identified and nothing was
+  changed, then stop.
+- Otherwise show `project.path` and the entry in `project.excluded_by`. Say that
+  afterwards the project's code may be sent to the vendors of other tools, and ask once
+  for confirmation.
+
+Only after the maintainer agrees, run
+`uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_models.py" include`. When the maintainer cancels,
+say that nothing was changed and stop. When it worked, report that the project may use
+other models again and that other projects are not affected.
+
+When the command ends with a `reason`:
+
+| `reason` | What to say |
+|---|---|
+| `still-excluded` | The project's own entry, if there was one, was removed (`changed`), but the folder in `project.excluded_by.path` still excludes it. Name that folder and let the maintainer decide whether to run `/sdd-models include` there; never do so on your own. |
+| `project-unknown` | The project could not be identified and nothing was changed. Never describe it as allowed. |
+| `conflict` | The settings path holds something this skill did not create. Nothing was written; ask the maintainer to move it away themselves. |
+| `invalid` | Nothing was written. Go through the handling of invalid settings in step 1 by asking the maintainer to run `/sdd-models` first. |
+| `os-error` | Report `error`. Nothing was written. |
+
+Stop after the report. Do not go on to choose models.

@@ -55,7 +55,7 @@ SKILL.md、README、假工具與內容檢查測試各自是不同檔案，可平
 
 - [X] T014 [US2] 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作 `exclude`、`include`：`--project` 規則、`absent` 時建立 `models` 為空的檔案、重複執行 `changed: false` 且不寫入、`project-unknown`、`still-excluded`、`excluded[].path` 以 `os.path.normcase` 比較不重複（D10、D11）；`check` 輸出 `project` 區塊
 - [X] T015 [US2] 在 `tests/unit/test_sdd_models.py` 加入排除測試：worktree、子目錄、搬移、clone、非 git、無關專案、無法辨識、`still-excluded`、`include` 舊路徑、重複執行、另一專案讀到同一份
-- [ ] T016 [P] [US2] 在 `home/skills/sdd-models/SKILL.md` 補上流程 6（`exclude`／`include` 的確認與回報）；並在 `tests/unit/test_sdd_models_skill.py` 加入對應檢查（兩個檔案由同一任務修改，不與 T011、T013 平行，須在其後執行）
+- [X] T016 [P] [US2] 在 `home/skills/sdd-models/SKILL.md` 補上流程 6（`exclude`／`include` 的確認與回報）；並在 `tests/unit/test_sdd_models_skill.py` 加入對應檢查（兩個檔案由同一任務修改，不與 T011、T013 平行，須在其後執行）
 
 **Checkpoint**: 專案可排除與恢復。
 
