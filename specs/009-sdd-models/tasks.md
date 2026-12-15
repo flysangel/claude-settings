@@ -19,7 +19,7 @@ SKILL.md、README、假工具與內容檢查測試各自是不同檔案，可平
 
 ## Phase 1: Setup
 
-- [ ] T001 建立資料夾 `home/skills/sdd-models/scripts/`、`tests/unit/fixtures/sdd_models/`，並在 `home/skills/sdd-models/scripts/sdd_models.py` 放入 uv inline metadata（Python 3.11+）、`main()` 骨架（接受使用者目錄、目前目錄、工具指令、時限參數，見 plan.md Structure Decision）與 `argparse` 子指令 `check`、`apply`、`exclude`、`include`、`reset`
+- [X] T001 建立資料夾 `home/skills/sdd-models/scripts/`、`tests/unit/fixtures/sdd_models/`，並在 `home/skills/sdd-models/scripts/sdd_models.py` 放入 uv inline metadata（Python 3.11+）、`main()` 骨架（接受使用者目錄、目前目錄、工具指令、時限參數，見 plan.md Structure Decision）與 `argparse` 子指令 `check`、`apply`、`exclude`、`include`、`reset`
 - [ ] T002 [P] 在 `tests/unit/fixtures/sdd_models/fake_tool.py` 寫假的 `agy` 與 `copilot`：依情境成功、失敗、謊稱完成、停住（逾時），並提供 `models`／`help config` 的假輸出；Windows 以 `.cmd` 包裝（research.md D3、D5）
 
 ## Phase 2: Foundational（阻擋所有使用者故事）
