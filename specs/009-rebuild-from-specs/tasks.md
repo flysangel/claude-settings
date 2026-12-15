@@ -218,3 +218,10 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 - [x] T053 在 `home/skills/sdd-rebuild/SKILL.md` 階段 2、3 與 `too-large` 的處理說明中明寫：維護者選定的範圍必須以 `scope: {derive: true, paths: [...]}` 用 `save` 存檔後，`show` 與 `evidence` 檢查才會採用；目前只說以 `files --scope` 縮小範圍，但 `show` 只看已存的 `scope`，照做仍會得到 `too-large`。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-010、T048 (partial)
 - [x] T054 在 `home/skills/sdd-rebuild/SKILL.md` 階段 3 明寫：讀正規文件時，文件中標為待確認（或 NEEDS CLARIFICATION）的每個項目都要列為 `unconfirmed` 疑點，即使選擇全部保留也逐項請維護者決定；目前只列出 `unconfirmed` 這個值，沒有說明它的用途。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-021、spec Edge Cases、data-model.md Doubt (partial)
 - [x] T055 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 讓 `check` 判定為正規文件的每份 spec 都在 `files` 與 `show` 的可讀集合中，不受 gitignore 與資料夾名稱排除（例如 `specs/build/spec.md`、被忽略的 `specs/`）影響；目前只有 constitution 有此處理，這些 spec 不會列在 `files`，取得快照前 `show` 回報 `not-readable`。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試 per FR-004、contracts/cli.md files、data-model.md OldProject (partial)
+
+---
+
+## Phase 10: Convergence
+
+- [ ] T056 CRITICAL：在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `file_category` 讓符號連結除了自己的路徑，也以解析後目標在舊專案內的相對路徑套用全部排除規則（機密檔名與機密資料夾、`planning`、相依套件、建置產物、`tooling` 等），且在開檔前判定；目前只檢查目標是否在專案內，`settings.txt -> .env` 會被 `files` 列為可讀、`show` 會開啟並印出未遮蔽的內容，指向 `specs/<名稱>/plan.md` 或 `node_modules/` 內檔案的連結也可讀。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試（有 git 與沒有 git；平台無法建立符號連結時略過） per FR-009、FR-008、FR-016、Constitution V (contradicts)
+- [ ] T057 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `frozen_problem` 讓 `confirmed` 退回 `deciding` 時也比對新專案的實際檔案與 `baseline`：constitution 已改變，或已有尚未 `claim` 的新 spec 資料夾時，以 `frozen` 拒絕；目前只看 `spec_dir` 與 `generation.constitution`，文件已產生但尚未記錄時仍可退回，再次確認會把它們記進新的 `baseline`，該 spec 因此無法 `claim` 而會重複產生。在 `tests/unit/test_sdd_rebuild.py` 加入測試 per FR-022、data-model.md 狀態轉換 (partial)
