@@ -18,8 +18,8 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 ## Phase 1: Setup
 
-- [ ] T001 [P] 在 `home/skills/sdd-models/scripts/sdd_models.py` 的 `model_args` 新增有預設值的 `prompt=PROMPT` 參數（contracts/cli.md「sdd_models.py」），010 的指令介面與預設行為不變
-- [ ] T002 [P] 新增假的 `agy` 與 `copilot` 於 `tests/unit/fixtures/sdd_drive/fake_worker.py`：可由環境變數控制 started／report.json／退出碼／限額文字／停住／改檔案／自己 commit 或勾選，並支援 `agy usage --json` 與 `agy` 的模型清單輸出（供 D5、D6、D7、D16）
+- [X] T001 [P] 在 `home/skills/sdd-models/scripts/sdd_models.py` 的 `model_args` 新增有預設值的 `prompt=PROMPT` 參數（contracts/cli.md「sdd_models.py」），010 的指令介面與預設行為不變
+- [X] T002 [P] 新增假的 `agy` 與 `copilot` 於 `tests/unit/fixtures/sdd_drive/fake_worker.py`：可由環境變數控制 started／report.json／退出碼／限額文字／停住／改檔案／自己 commit 或勾選，並支援 `agy usage --json` 與 `agy` 的模型清單輸出（供 D5、D6、D7、D16）
 
 ---
 

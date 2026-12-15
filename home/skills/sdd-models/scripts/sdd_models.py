@@ -490,12 +490,13 @@ def tool_row(io: Io, name: str) -> dict:
 # ----------------------------------------------------------------- model test
 
 
-def model_args(tool: str, command: list[str], model: str, folder: Path) -> list[str]:
+def model_args(tool: str, command: list[str], model: str, folder: Path, prompt: str = PROMPT) -> list[str]:
+    """The command that lets the model do the test task in folder; sdd-drive passes its own prompt."""
     if tool == "agy":
         return [*command, "--model", model, "--add-dir", str(folder), "--dangerously-skip-permissions",
-                "--print", PROMPT]
+                "--print", prompt]
     return [*command, "--model", model, "--allow-all-tools", "--no-ask-user", "--no-custom-instructions",
-            "--disable-builtin-mcps", "--no-auto-update", "--no-color", "--silent", "--prompt", PROMPT]
+            "--disable-builtin-mcps", "--no-auto-update", "--no-color", "--silent", "--prompt", prompt]
 
 
 def output_tail(path: Path) -> str:
