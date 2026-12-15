@@ -6,6 +6,8 @@ time; none is a real credential.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from conftest import (
@@ -145,3 +147,20 @@ def test_no_command_writes_to_the_old_project(sdd_rebuild, tmp_path, git):
     assert tree_snapshot(old, ()) == before
     assert {p: p.stat().st_mtime_ns for p in old.rglob("*")} == mtimes
     assert not (old / ".sdd-rebuild").exists()
+
+
+def test_same_project_is_decided_without_case_on_windows(sdd_rebuild, tmp_path, monkeypatch):
+    new = make_rebuild_new(tmp_path)
+    monkeypatch.setattr(sdd_rebuild, "fold_case", lambda: True)
+    swapped = Path(str(new).swapcase()) if str(new).swapcase() != str(new) else new
+    assert sdd_rebuild.relation(new, swapped) == "same"
+    assert sdd_rebuild.relation(new, new / "inner") == "old-inside-new"
+    assert sdd_rebuild.relation(new / "inner", new) == "new-inside-old"
+
+
+def test_output_uses_slashes_and_lf(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-a": SPEC}, extra={"src/deep/a.py": "a\n"})
+    new = make_rebuild_new(tmp_path)
+    result = run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
+    assert b"\r" not in result.raw and b"\\\\" not in result.raw
+    assert "src/deep/a.py" in [f["path"] for f in result.out["files"]]

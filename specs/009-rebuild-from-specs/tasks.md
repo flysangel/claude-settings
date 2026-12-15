@@ -135,16 +135,16 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 ### Tests for User Story 4
 
-- [ ] T035 [P] [US4] 在 `tests/unit/test_deploy.py` 新增測試：整個 skill 資料夾從來源消失後，重新部署會刪除機器上未被修改的檔案與空資料夾；被使用者改過的檔案以衝突回報並停止（research.md R9）
-- [ ] T036 [P] [US4] 改寫 `tests/unit/test_claude_md.py`：SDD 節仍是 5 條規則、重生規則只有一條且為「在新專案執行 `/sdd-rebuild <舊專案路徑>`」、不含 `sdd-export`；另加檢查 repo 根目錄 `README.md` 不含 `sdd-export`、SDD skill 數量為 5
+- [X] T035 [P] [US4] 在 `tests/unit/test_deploy.py` 新增測試：整個 skill 資料夾從來源消失後，重新部署會刪除機器上未被修改的檔案與空資料夾；被使用者改過的檔案以衝突回報並停止（research.md R9）
+- [X] T036 [P] [US4] 改寫 `tests/unit/test_claude_md.py`：SDD 節仍是 5 條規則、重生規則只有一條且為「在新專案執行 `/sdd-rebuild <舊專案路徑>`」、不含 `sdd-export`；另加檢查 repo 根目錄 `README.md` 不含 `sdd-export`、SDD skill 數量為 5
 
 ### Implementation for User Story 4
 
-- [ ] T037 [US4] 在同一個 commit 內完成：刪除 `home/skills/sdd-export/`（整個資料夾）、`tests/unit/test_sdd_export.py`、`tests/unit/test_sdd_export_skill.py`、`tests/unit/fixtures/sdd_export/`；改寫 `README.md`（刪除「從舊專案匯出養分」一節，「在新專案以養分重建」改為以舊專案的 constitution 與 spec 重建，只說明一個指令，skill 數量為 5，移除第 8 行與 97–110 行附近對 `sdd-export`、`.sdd-export/`、`lineage.json` 的說明）；改寫 `home/CLAUDE.md` 第 29 行的規則為「請我在新專案執行 `/sdd-rebuild <舊專案路徑>`」並保持「規則 + 預期」兩行格式，預期說明在新專案執行且舊專案不會被寫入
-- [ ] T038 [P] [US4] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 只改提到 sdd-export 副本的註解，行為不變
+- [X] T037 [US4] 在同一個 commit 內完成：刪除 `home/skills/sdd-export/`（整個資料夾）、`tests/unit/test_sdd_export.py`、`tests/unit/test_sdd_export_skill.py`、`tests/unit/fixtures/sdd_export/`；改寫 `README.md`（刪除「從舊專案匯出養分」一節，「在新專案以養分重建」改為以舊專案的 constitution 與 spec 重建，只說明一個指令，skill 數量為 5，移除第 8 行與 97–110 行附近對 `sdd-export`、`.sdd-export/`、`lineage.json` 的說明）；改寫 `home/CLAUDE.md` 第 29 行的規則為「請我在新專案執行 `/sdd-rebuild <舊專案路徑>`」並保持「規則 + 預期」兩行格式，預期說明在新專案執行且舊專案不會被寫入
+- [X] T038 [P] [US4] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 只改提到 sdd-export 副本的註解，行為不變
 - [X] T039 [P] [US4] 改寫 `home/skills/sdd-rebuild/README.md`（繁體中文）：用途、`/sdd-rebuild <舊專案路徑>` 用法、前置需求（新專案已 `/sdd-init`、`uv`、同時部署 sdd-grill）、舊專案不被寫入、沒有 spec 時會導出、進度位置 `.specify/sdd-rebuild/` 與接續方式、下一步 `/sdd-drive`（FR-027）
 - [X] T040 [US4] 在 `tests/unit/test_sdd_rebuild_skill.py` 加入 README 內容檢查（上述各項皆出現、不含 `sdd-export` 的使用說明、不含世代與教訓）
-- [ ] T041 [US4] 執行 `uv run --with pytest pytest`（全部測試），確認通過；SDD 相關檔案中 `grep -rn "sdd-export" README.md home/` 只剩 0 筆
+- [X] T041 [US4] 執行 `uv run --with pytest pytest`（全部測試），確認通過；SDD 相關檔案中 `grep -rn "sdd-export" README.md home/` 只剩 0 筆
 
 **Checkpoint**: 全部 user story 完成
 
@@ -152,10 +152,10 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 ## Phase 7: Polish & Cross-Cutting
 
-- [ ] T042 [P] 確認路徑在 Windows 與 Linux 輸出一致（`/` 分隔、UTF-8、LF；Windows 路徑比較不分大小寫）：檢視 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 與 `tests/unit/test_sdd_rebuild_scan.py`，補上缺少的平台測試（FR-026、constitution II）
-- [ ] T043 [P] 確認 `.github/workflows/ci.yml` 的 `test` job 已在兩個平台執行 `uv run --with pytest pytest`，不需修改；若有不同，只在 tasks.md 的 Notes 記錄
-- [ ] T044 確認腳本 inline metadata 為 `dependencies = []`、只用標準函式庫、以 `uv run` 執行（constitution VII）；確認 `tools/deploy.py`、`specs/001`、`specs/002`、`specs/006`、`specs/007` 沒有被修改（`git diff main --stat`）
-- [ ] T045 依 `specs/009-rebuild-from-specs/quickstart.md` 逐項核對自動測試已涵蓋的情境（1、2、3、5、7、8、9、10、11 的腳本部分），差異記在 Notes
+- [X] T042 [P] 確認路徑在 Windows 與 Linux 輸出一致（`/` 分隔、UTF-8、LF；Windows 路徑比較不分大小寫）：檢視 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 與 `tests/unit/test_sdd_rebuild_scan.py`，補上缺少的平台測試（FR-026、constitution II）
+- [X] T043 [P] 確認 `.github/workflows/ci.yml` 的 `test` job 已在兩個平台執行 `uv run --with pytest pytest`，不需修改；若有不同，只在 tasks.md 的 Notes 記錄
+- [X] T044 確認腳本 inline metadata 為 `dependencies = []`、只用標準函式庫、以 `uv run` 執行（constitution VII）；確認 `tools/deploy.py`、`specs/001`、`specs/002`、`specs/006`、`specs/007` 沒有被修改（`git diff main --stat`）
+- [X] T045 依 `specs/009-rebuild-from-specs/quickstart.md` 逐項核對自動測試已涵蓋的情境（1、2、3、5、7、8、9、10、11 的腳本部分），差異記在 Notes
 
 ---
 
@@ -186,3 +186,10 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
   - push 後確認 Linux 與 Windows 的 CI 皆通過。
   - 「正規的 constitution 與 spec」的精確判定規則仍待維護者確認（research.md R2 為工作假設）。
   - 維護者機器上的 `~/.claude/` 由重新部署更新，本功能不直接修改。
+- 實作紀錄（T042–T045）：
+  - T043：`.github/workflows/ci.yml` 的 `test` job 已在 ubuntu-latest 與 windows-latest 執行 `uv run --with pytest pytest -v`，未修改。
+  - T044：`dependencies = []`、只用標準函式庫（`test_sdd_rebuild_skill.py` 檢查）；`tools/` 與 `specs/001`、`002`、`006`、`007` 對 main 沒有差異。
+  - T045：quickstart 情境 1、2、3、5、7、8、9、10、11 的腳本部分皆有自動測試（零異動、確認前不寫入、假機密不外露、
+    捨棄／合併／修改、`claim` 接續、既有 constitution 與 spec 以指紋驗證、`leftovers` 只判斷存在、`check` 的 reason、部署刪除整個 skill）。
+    情境 4（來源標示）與 6（全新需求）屬對話行為，只有 SKILL.md 的內容檢查，需人工驗收。
+  - 全部測試在 Linux 為 1202 passed、8 skipped（移除 sdd-export 與世代測試後的數量）。

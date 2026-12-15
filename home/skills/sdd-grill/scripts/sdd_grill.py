@@ -156,8 +156,7 @@ def remove_own_files(folder: Path) -> bool:
 # ------------------------------------------------------------------- secrets
 
 # Deliberately conservative (research.md R8): a safety net, not a replacement for the skill's instructions.
-# sdd-export keeps an identical copy (it runs without this skill); tests/unit/test_sdd_secret_patterns.py fails when
-# the two differ.
+# sdd-rebuild loads this very list (it keeps no copy); tests/unit/test_sdd_secret_patterns.py checks what it finds.
 SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
     re.compile(r"(?<![A-Za-z0-9])ghp_[A-Za-z0-9]{20,}"),

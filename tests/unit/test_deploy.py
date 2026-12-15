@@ -331,3 +331,40 @@ def test_output_is_platform_neutral(env):
     for out in outputs:
         assert "\\" not in out
         assert str(env.home) not in out
+
+
+# ------------------------------------- spec 009: a whole skill disappears from the source
+
+
+def test_a_skill_removed_from_the_source_disappears_from_the_machine(env):
+    write_tree(env.source, {"skills/sdd-old/SKILL.md": "old\n", "skills/sdd-old/scripts/run.py": "print(1)\n",
+                            "skills/sdd-new/SKILL.md": "new\n"})
+    env.run()
+    assert (env.target / "skills" / "sdd-old" / "scripts" / "run.py").is_file()
+    for path in sorted((env.source / "skills" / "sdd-old").rglob("*"), reverse=True):
+        path.unlink() if path.is_file() else path.rmdir()
+    (env.source / "skills" / "sdd-old").rmdir()
+
+    code, out = env.run()
+
+    assert code == 0
+    assert env.lines(out, "deleted") == ["deleted   skills/sdd-old/SKILL.md", "deleted   skills/sdd-old/scripts/run.py"]
+    assert not (env.target / "skills" / "sdd-old").exists()
+    assert (env.target / "skills" / "sdd-new" / "SKILL.md").is_file()
+    assert [e["path"] for e in manifest(env)["entries"] if "sdd-old" in e["path"]] == []
+
+
+def test_a_modified_file_of_a_removed_skill_is_a_conflict_and_nothing_changes(env):
+    write_tree(env.source, {"skills/sdd-old/SKILL.md": "old\n", "skills/sdd-old/README.md": "readme\n"})
+    env.run()
+    (env.target / "skills" / "sdd-old" / "README.md").write_text("mine\n", encoding="utf-8")
+    for name in ("SKILL.md", "README.md"):
+        (env.source / "skills" / "sdd-old" / name).unlink()
+    (env.source / "skills" / "sdd-old").rmdir()
+    before = snapshot(env.target, with_mtime=True)
+
+    code, out = env.run()
+
+    assert code == 2
+    assert env.lines(out, "conflict") == ["conflict  skills/sdd-old/README.md (modified since install)"]
+    assert snapshot(env.target, with_mtime=True) == before
