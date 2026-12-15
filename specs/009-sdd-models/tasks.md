@@ -24,10 +24,10 @@ SKILL.md、README、假工具與內容檢查測試各自是不同檔案，可平
 
 ## Phase 2: Foundational（阻擋所有使用者故事）
 
-- [ ] T003 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作共通輸出（stdout 單一 JSON、`error`／`reason`、結束碼表，見 contracts/cli.md）、以 `importlib` 載入相鄰 `sdd-grill/scripts/sdd_grill.py` 的機密樣式（缺少時 `dependency`、結束碼 3），以及輸出的機密取代（D14）
-- [ ] T004 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作設定檔讀寫：`load_config(home)` 的四種狀態（`absent`、`valid`、`invalid`、`conflict`）、欄位驗證（data-model.md `設定檔`：`tool`、`schema`、`updated_at`、`tested_at`、`added_at`、`models`、`models[].tool`、`models[].model`、`excluded[].path`、`excluded[].root_commit`）、同資料夾暫存檔的原子取代、寫入前重新讀取（D9、D12、D13）
-- [ ] T005 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作專案身分（`cwd`、`path`、`root_commit`，data-model.md `專案的身分`；D10）與 `find_exclusion(config, root)`／`ProjectUnknown`（D15）
-- [ ] T006 在 `tests/unit/test_sdd_models.py` 寫基礎測試：輸出格式與結束碼、機密取代、四種設定檔狀態、原子寫入、載入腳本無副作用、`dependency`
+- [X] T003 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作共通輸出（stdout 單一 JSON、`error`／`reason`、結束碼表，見 contracts/cli.md）、以 `importlib` 載入相鄰 `sdd-grill/scripts/sdd_grill.py` 的機密樣式（缺少時 `dependency`、結束碼 3），以及輸出的機密取代（D14）
+- [X] T004 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作設定檔讀寫：`load_config(home)` 的四種狀態（`absent`、`valid`、`invalid`、`conflict`）、欄位驗證（data-model.md `設定檔`：`tool`、`schema`、`updated_at`、`tested_at`、`added_at`、`models`、`models[].tool`、`models[].model`、`excluded[].path`、`excluded[].root_commit`）、同資料夾暫存檔的原子取代、寫入前重新讀取（D9、D12、D13）
+- [X] T005 在 `home/skills/sdd-models/scripts/sdd_models.py` 實作專案身分（`cwd`、`path`、`root_commit`，data-model.md `專案的身分`；D10）與 `find_exclusion(config, root)`／`ProjectUnknown`（D15）
+- [X] T006 在 `tests/unit/test_sdd_models.py` 寫基礎測試：輸出格式與結束碼、機密取代、四種設定檔狀態、原子寫入、載入腳本無副作用、`dependency`
 
 **Checkpoint**: 設定檔與專案身分可用，使用者故事可開始。
 
