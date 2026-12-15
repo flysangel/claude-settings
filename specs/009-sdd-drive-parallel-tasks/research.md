@@ -158,6 +158,17 @@ echo "Reply OK" | claude -p --model haiku --output-format stream-json --verbose 
   會改同一檔案的任務不都標 `[P]`；MUST NOT 修改 plan.md 或為了平行改變設計。仍由 `speckit-tasks` 產生。
 - **Rationale**：`speckit-tasks` 本來就有 `[P]` 的定義（不同檔案、不依賴未完成的任務），只需強調；不修改 Spec Kit（原則 I、FR-016）。plan 的工作說明不變。
 
+### D13. 實作時補上的細節
+
+- **探測後重新檢查**：探測可能要數秒，`batch-start` 在寫入前重新讀取紀錄並再檢查一次前提與候選。
+  理由：同時呼叫兩次，或子 session 已結束而指令仍在執行時，不會多出一個 open 的批次。
+- **探測的輸出寫到暫存檔而不是 pipe**：逾時後若還有孫行程存活（Windows 的 `claude.cmd`），不會讓指令繼續等待。
+- **`files` 也拒絕 `specs`、某份 spec 的整個資料夾與專案根目錄（`.`）**：它們是 `tasks.md` 或 `.specify/` 的上層目錄，等於指向這些檔案。
+  路徑中間的 `.` 也會去掉，否則 `a/./b` 與 `a/b` 不會被判為衝突。
+- **較新的舊紀錄**：開始嘗試時，`batches.json` 中編號不小於這次嘗試的紀錄會移除。它們只可能屬於已不存在的 `state.json`，留著會對應到錯誤的嘗試。
+- **`--agents` 的 JSON 以 `<` 這類寫法表示 `<`、`>`、`&`**：`claude` 在 Windows 是 `.cmd` 時，`cmd.exe` 可能解讀這些字元；JSON 的內容不變。
+- **中斷任務留下的變更，在停止時與失敗任務的放在同一個未完成的 commit**：否則工作區不乾淨，會被 008 的 `dirty` 擋住再次啟動（理由同 D9）。
+
 ## 設計取捨
 
 - **T1. 批次等待最慢的任務**：一批中其他任務做完後，名額會閒置。換得上限、失敗與 commit 的規則簡單且可測。
