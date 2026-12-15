@@ -41,9 +41,9 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 **Independent Test**: 設定一個假的其他模型，對只有機械性工作的小 spec 執行，implement 由它完成、Claude implement 為 0 次，回報列出工具、模型與理由。
 
-- [ ] T006 [US1] 在 `SD` 實作外部工具啟動與工作說明（D5）：用 `model_args(..., prompt=...)`、寫入 `worker/<名稱>/brief.md`、環境依 D11、stdin 空裝置、輸出寫暫存檔、`copilot` 加 `--deny-tool=shell(git push)`
-- [ ] T007 [US1] 在 `SD` 實作逐任務判定（D7）、受保護範圍擴大與整批檢查（D10）、勾選與 commit 由 driver 進行（D9，只改該行 `[ ]`→`[X]`），並寫入 `attempts[]` 的 `tool`、`model`、`report` 與批次紀錄
-- [ ] T008 [US1] 在 `SD` 實作 driver 迴圈（data-model.md「一筆其他模型的嘗試」）：無未勾選任務時走 008 的 `verify_phase`；單一任務依序執行；時限（D8：10 分鐘未開始、60 分鐘上限，以 `kill_tree` 終止）
+- [X] T006 [US1] 在 `SD` 實作外部工具啟動與工作說明（D5）：用 `model_args(..., prompt=...)`、寫入 `worker/<名稱>/brief.md`、環境依 D11、stdin 空裝置、輸出寫暫存檔、`copilot` 加 `--deny-tool=shell(git push)`
+- [X] T007 [US1] 在 `SD` 實作逐任務判定（D7）、受保護範圍擴大與整批檢查（D10）、勾選與 commit 由 driver 進行（D9，只改該行 `[ ]`→`[X]`），並寫入 `attempts[]` 的 `tool`、`model`、`report` 與批次紀錄
+- [X] T008 [US1] 在 `SD` 實作 driver 迴圈（data-model.md「一筆其他模型的嘗試」）：無未勾選任務時走 008 的 `verify_phase`；單一任務依序執行；時限（D8：10 分鐘未開始、60 分鐘上限，以 `kill_tree` 終止）
 - [ ] T009 [P] [US1] 更新 `home/skills/sdd-drive/SKILL.md`（英文）：通則規則 3、8、9、Stage 1 的宣布 `external`、Stage 5 報告、機械性判斷與 `--external` 用法（contracts/skill.md「SKILL.md」）
 - [ ] T010 [P] [US1] 新增 `tests/unit/test_sdd_drive_external.py` 的基礎測試：成功路徑（Claude implement 為 0 次、其他階段使用 `--external` 為 `usage`）、謊稱完成、沒有改變、自己勾選、回報的 `tool`／`model`／理由；依賴 T002
 - [ ] T011 [P] [US1] 更新 `tests/unit/test_sdd_drive.py` 與 `tests/unit/test_sdd_drive_batches.py` 的 schema 2 與新增輸出欄位（`tool`、`handover`、`code`、`external`）
