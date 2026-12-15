@@ -240,3 +240,9 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 - [X] T060 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `file_category` 於開檔前確認對象（符號連結則為其目標）是一般檔案，FIFO、socket、裝置檔等歸為 `ignored` 且不開啟；目前沒有 git 的舊專案含 FIFO 時，`files` 會在 `open` 一直等待而不結束。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試（平台不支援 `os.mkfifo` 時略過） per FR-008、FR-020 (partial)
 - [X] T061 在 `home/skills/sdd-rebuild/SKILL.md` 說明 `save --refresh-source` 的用途與時機：`check` 回報 `source_changed` 且仍在 `deciding` 時，維護者同意後用它重取快照，重讀有變動的文件，並把受影響項目的決定改回 `null` 重新請維護者決定；確認後不可使用，改以原快照繼續，或在尚未產生任何文件時經維護者同意退回 `deciding`（`frozen` 的處理說明一併補上）。目前只在參數清單列出這個選項。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per data-model.md 狀態轉換、FR-022 (partial)
 - [X] T062 在 `home/skills/sdd-rebuild/SKILL.md` 階段 7 明寫 constitution 也以決定的語言產生（預設繁體中文、規範詞保留英文；新專案既有文件使用其他語言時沿用），並在階段 6 確認前決定 `language`；目前只有階段 8 對 spec 有此規定。在 `tests/unit/test_sdd_rebuild_skill.py` 加入內容檢查 per FR-024 (partial)
+
+---
+
+## Phase 12: Convergence
+
+- [ ] T063 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 補完 T059 未涵蓋的路徑，讓所有指令遇到不是有效 UTF-8 的名稱時仍輸出一個 UTF-8 JSON 物件：`read_documents` 遇到名稱不是有效 UTF-8 的 `specs/<資料夾>/spec.md` 時不列為正規文件，改以可編碼的路徑列入 `irregular`（`why` 用既有的 `encoding`）；`show` 的路徑參數與 `--old` 不是有效 UTF-8 時以既有的 `reason` 拒絕，輸出中的路徑與 `error` 都能編碼。目前 `check`、`files`（含 `specs/002-\xff/spec.md` 的舊專案，有 git 與沒有 git 皆然）、`show` 與 `check --old` 在 `dumps` 以 `UnicodeEncodeError` 中斷，沒有 JSON 也沒有 `reason`。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試（平台無法建立這種檔名時略過） per contracts/cli.md 共同規則、FR-001、T059 (partial)
