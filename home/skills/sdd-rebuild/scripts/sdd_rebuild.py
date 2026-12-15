@@ -965,7 +965,7 @@ def target_entries(progress: dict):
 
 
 def confirm_problems(progress: dict, snapshot: dict, root: Path | None) -> list[dict]:
-    """The rules of data-model "驗證規則" for phase confirmed; empty when the progress can be confirmed."""
+    """The rules of the data model for phase confirmed; empty when the progress can be confirmed."""
     errors: list[dict] = []
 
     def err(check: str, path: str, detail: str) -> None:

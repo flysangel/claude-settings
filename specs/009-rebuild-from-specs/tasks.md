@@ -65,18 +65,18 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 ### Tests for User Story 1
 
-- [ ] T013 [P] [US1] 在 `tests/unit/test_sdd_rebuild.py` 加入 `save` 的測試：第一次取得快照（`snapshot` 為 `created`）、`text` 已遮蔽機密行、拒收含疑似機密的內容（`secret`，只回報 `path`）、腳本負責的欄位不論輸入都忽略、`confirmed` 之後的 `frozen`、`--refresh-source`（`refreshed`、`kept`）
-- [ ] T014 [P] [US1] 在 `tests/unit/test_sdd_rebuild.py` 加入 `confirmed` 檢查的測試：data-model.md「驗證規則」表的 `undecided`、`uncovered-document`、`disposition`（`keep`）、`order`、`existing-spec`、`constitution`、`language`、`empty`，以及 `preview` 的 `summary`；確認前新專案 constitution 與 `specs/` 零異動（SC-002）
-- [ ] T015 [P] [US1] 在 `tests/unit/test_sdd_rebuild.py` 加入 `claim`、`verify`、`focus`、`clear` 的測試：`no-progress`、`not-next`、`none`、`ambiguous`、`mismatch`、`secret`；既有 constitution 與 spec 被改動時 `mismatch-documents`；`focus` 只改 `feature.json` 的 `feature_directory` 且重複執行結果相同；`clear` 只移除自己建立的檔案；中斷後 `next` 為 `claim` 而非重複產生（FR-022）；結束後沒有世代紀錄（SC-009）
+- [X] T013 [P] [US1] 在 `tests/unit/test_sdd_rebuild.py` 加入 `save` 的測試：第一次取得快照（`snapshot` 為 `created`）、`text` 已遮蔽機密行、拒收含疑似機密的內容（`secret`，只回報 `path`）、腳本負責的欄位不論輸入都忽略、`confirmed` 之後的 `frozen`、`--refresh-source`（`refreshed`、`kept`）
+- [X] T014 [P] [US1] 在 `tests/unit/test_sdd_rebuild.py` 加入 `confirmed` 檢查的測試：data-model.md「驗證規則」表的 `undecided`、`uncovered-document`、`disposition`（`keep`）、`order`、`existing-spec`、`constitution`、`language`、`empty`，以及 `preview` 的 `summary`；確認前新專案 constitution 與 `specs/` 零異動（SC-002）
+- [X] T015 [P] [US1] 在 `tests/unit/test_sdd_rebuild.py` 加入 `claim`、`verify`、`focus`、`clear` 的測試：`no-progress`、`not-next`、`none`、`ambiguous`、`mismatch`、`secret`；既有 constitution 與 spec 被改動時 `mismatch-documents`；`focus` 只改 `feature.json` 的 `feature_directory` 且重複執行結果相同；`clear` 只移除自己建立的檔案；中斷後 `next` 為 `claim` 而非重複產生（FR-022）；結束後沒有世代紀錄（SC-009）
 
 ### Implementation for User Story 1
 
-- [ ] T016 [US1] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `save`：驗證格式、`id`、無未知欄位、無程式碼區塊、無疑似機密、`kind` 與 `from` 一致、`depends_on` 只指向前面的功能、`document` 在快照中；取得與保存 `Progress.source` 快照（`text` 遮蔽）與 `Progress.baseline`、`saved_at`、`fingerprint`；欄位依 data-model.md `Item.id`、`Item.kind`、`Item.origin`、`Item.document`、`Item.decision`、`Progress.generation`、`Progress.constitution`；`reason` 依 contracts/cli.md（`invalid`、`secret`、`frozen`、`source`、`conflict`、`os-error`）
-- [ ] T017 [US1] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `phase` 變為 `confirmed` 的檢查（`undecided`、`pending`、`evidence`、`uncovered-document`、`disposition`、`doubt-target`、`order`、`existing-spec`、`constitution`、`language`、`empty`，皆如 data-model.md「驗證規則」），並實作 `preview`（唯讀，輸出 contracts/cli.md 規定的 `summary`）；`target` 項目欄位依 data-model.md `Target.from`、`Target.depends_on`、`Target.existing_spec`、`Target.spec_dir`、`Target.reviewed`
-- [ ] T018 [US1] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `claim`、`verify`、`focus`、`clear` 與 `next` 的狀態轉換（constitution：`pending`→`written`→`reviewed` 或 `not-needed`；每個功能 specify→claim→review；`confirmed` 後凍結，只有 `generation`、`reviewed` 往前、`spec_dir` 只由 `claim` 改變，`target.governance` 可新增 `from` 為 `[]` 的項目）
-- [ ] T019 [US1] 改寫 `home/skills/sdd-rebuild/SKILL.md`（英文）：frontmatter（`name: sdd-rebuild`、`argument-hint: "<old project path>"`、`disable-model-invocation: true`、description）、contracts/skill.md 的全程規則 1–11，以及階段 1（開始）、6（摘要與確認）、7（constitution）、8（spec）、9（結束：`focus`→列出位置與順序→`clear`→說明下一步是 `/sdd-drive` 並停止）；不指定編號、舊編號的引用換成新 spec 或功能名稱、不附舊專案檔案路徑；確認前不呼叫 `speckit-*`、不執行 `claim`、`focus`
-- [ ] T020 [US1] 改寫 `tests/unit/test_sdd_rebuild_skill.py` 的內容檢查：frontmatter、全程規則 1–11、階段 1/6/7/8/9 的必要行為、不含 `lineage`、世代、教訓、`sdd-export`、`.sdd-export` 作為使用步驟（只允許出現在「不讀、不刪」的提醒）
-- [ ] T021 [US1] 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_skill.py`，確認通過
+- [X] T016 [US1] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `save`：驗證格式、`id`、無未知欄位、無程式碼區塊、無疑似機密、`kind` 與 `from` 一致、`depends_on` 只指向前面的功能、`document` 在快照中；取得與保存 `Progress.source` 快照（`text` 遮蔽）與 `Progress.baseline`、`saved_at`、`fingerprint`；欄位依 data-model.md `Item.id`、`Item.kind`、`Item.origin`、`Item.document`、`Item.decision`、`Progress.generation`、`Progress.constitution`；`reason` 依 contracts/cli.md（`invalid`、`secret`、`frozen`、`source`、`conflict`、`os-error`）
+- [X] T017 [US1] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `phase` 變為 `confirmed` 的檢查（`undecided`、`pending`、`evidence`、`uncovered-document`、`disposition`、`doubt-target`、`order`、`existing-spec`、`constitution`、`language`、`empty`，皆如 data-model.md「驗證規則」），並實作 `preview`（唯讀，輸出 contracts/cli.md 規定的 `summary`）；`target` 項目欄位依 data-model.md `Target.from`、`Target.depends_on`、`Target.existing_spec`、`Target.spec_dir`、`Target.reviewed`
+- [X] T018 [US1] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `claim`、`verify`、`focus`、`clear` 與 `next` 的狀態轉換（constitution：`pending`→`written`→`reviewed` 或 `not-needed`；每個功能 specify→claim→review；`confirmed` 後凍結，只有 `generation`、`reviewed` 往前、`spec_dir` 只由 `claim` 改變，`target.governance` 可新增 `from` 為 `[]` 的項目）
+- [X] T019 [US1] 改寫 `home/skills/sdd-rebuild/SKILL.md`（英文）：frontmatter（`name: sdd-rebuild`、`argument-hint: "<old project path>"`、`disable-model-invocation: true`、description）、contracts/skill.md 的全程規則 1–11，以及階段 1（開始）、6（摘要與確認）、7（constitution）、8（spec）、9（結束：`focus`→列出位置與順序→`clear`→說明下一步是 `/sdd-drive` 並停止）；不指定編號、舊編號的引用換成新 spec 或功能名稱、不附舊專案檔案路徑；確認前不呼叫 `speckit-*`、不執行 `claim`、`focus`
+- [X] T020 [US1] 改寫 `tests/unit/test_sdd_rebuild_skill.py` 的內容檢查：frontmatter、全程規則 1–11、階段 1/6/7/8/9 的必要行為、不含 `lineage`、世代、教訓、`sdd-export`、`.sdd-export` 作為使用步驟（只允許出現在「不讀、不刪」的提醒）
+- [X] T021 [US1] 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_skill.py`，確認通過
 
 **Checkpoint**: 有正規文件的舊專案可從頭到尾重建（以自動測試與模擬產生的資料夾驗證）
 
@@ -90,16 +90,16 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 ### Tests for User Story 2
 
-- [ ] T022 [P] [US2] 在 `tests/unit/test_sdd_rebuild_scan.py` 加入 `files` 與 `show` 的測試：`files` 的 `scope`、`too_large`（只含正規文件）、`masked`、`skipped`、`secret_files`、範圍不存在或在專案外為 `usage`；`show` 的 `from`（`snapshot`／`old`）、`range`、`withheld`、`[line N withheld: looks like a secret]` 與行號不變、私鑰整段遮蔽、不可讀檔案為 `not-readable` 且附排除類別、機密檔不被開啟；輸出不含機密值（FR-009、SC-007）
-- [ ] T023 [P] [US2] 在 `tests/unit/test_sdd_rebuild.py` 加入導出需求與疑點的測試：`DerivedRequirement` 的 `evidence` 必須是可讀檔案、新增依據在舊專案無法存取時為 `source`、`pending` 未決定時拒絕確認（`pending`）、`evidenced` 無依據時拒絕（`evidence`）、`unconfirmed` 疑點必須逐項決定、`doubt-target`；SC-006
+- [X] T022 [P] [US2] 在 `tests/unit/test_sdd_rebuild_scan.py` 加入 `files` 與 `show` 的測試：`files` 的 `scope`、`too_large`（只含正規文件）、`masked`、`skipped`、`secret_files`、範圍不存在或在專案外為 `usage`；`show` 的 `from`（`snapshot`／`old`）、`range`、`withheld`、`[line N withheld: looks like a secret]` 與行號不變、私鑰整段遮蔽、不可讀檔案為 `not-readable` 且附排除類別、機密檔不被開啟；輸出不含機密值（FR-009、SC-007）
+- [X] T023 [P] [US2] 在 `tests/unit/test_sdd_rebuild.py` 加入導出需求與疑點的測試：`DerivedRequirement` 的 `evidence` 必須是可讀檔案、新增依據在舊專案無法存取時為 `source`、`pending` 未決定時拒絕確認（`pending`）、`evidenced` 無依據時拒絕（`evidence`）、`unconfirmed` 疑點必須逐項決定、`doubt-target`；SC-006
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `files`（含 `--scope`、重複的 `--old` 為 `usage`、`too_large` 時只列正規文件）與 `show`（快照優先、`--lines`、遮蔽、`not-readable`）；舊專案不可用時使用 check 的 `old-*` reason
-- [ ] T025 [US2] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `save` 加入導出內容的驗證：欄位依 data-model.md `Item.derived`、`DerivedRequirement.text`、`DerivedRequirement.evidence`、`DerivedRequirement.status`、`Doubt.id`、`Doubt.kind`、`Doubt.text`、`Doubt.evidence`、`Doubt.item`、`Doubt.decision`、`Doubt.result`、`Doubt.target`、`Progress.scope`；`origin` 為 `document` 時 `derived` 為 `[]`，其餘至少一項；新增的 `evidence` 必須是掃描結果中可讀的檔案，先前已存的不重查
-- [ ] T026 [US2] 擴充 `home/skills/sdd-rebuild/SKILL.md` 的階段 2（判定來源：呈現 `documents` 與 `irregular`，請維護者確認、決定是否導出、過大時先縮小範圍）與階段 3（讀取：先 `save` 取得快照，再以 `show` 讀正規文件；導出時讀文件、設定、測試與程式結構；需求只寫目前行為並附依據；疑點另列；內容不足時說明並停止）；加入全程限制：只讀 `files` 列出的檔案、一次一個路徑、不對舊專案 Grep 或 Glob、不在舊專案執行指令、不要求舊專案導入 Spec Kit
-- [ ] T027 [US2] 在 `tests/unit/test_sdd_rebuild_skill.py` 加入階段 2、3 與唯讀規則的內容檢查，以及部分涵蓋時標明各項來源（spec 或程式碼）的檢查
-- [ ] T028 [US2] 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_scan.py tests/unit/test_sdd_rebuild_skill.py`，確認通過
+- [X] T024 [US2] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `files`（含 `--scope`、重複的 `--old` 為 `usage`、`too_large` 時只列正規文件）與 `show`（快照優先、`--lines`、遮蔽、`not-readable`）；舊專案不可用時使用 check 的 `old-*` reason
+- [X] T025 [US2] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `save` 加入導出內容的驗證：欄位依 data-model.md `Item.derived`、`DerivedRequirement.text`、`DerivedRequirement.evidence`、`DerivedRequirement.status`、`Doubt.id`、`Doubt.kind`、`Doubt.text`、`Doubt.evidence`、`Doubt.item`、`Doubt.decision`、`Doubt.result`、`Doubt.target`、`Progress.scope`；`origin` 為 `document` 時 `derived` 為 `[]`，其餘至少一項；新增的 `evidence` 必須是掃描結果中可讀的檔案，先前已存的不重查
+- [X] T026 [US2] 擴充 `home/skills/sdd-rebuild/SKILL.md` 的階段 2（判定來源：呈現 `documents` 與 `irregular`，請維護者確認、決定是否導出、過大時先縮小範圍）與階段 3（讀取：先 `save` 取得快照，再以 `show` 讀正規文件；導出時讀文件、設定、測試與程式結構；需求只寫目前行為並附依據；疑點另列；內容不足時說明並停止）；加入全程限制：只讀 `files` 列出的檔案、一次一個路徑、不對舊專案 Grep 或 Glob、不在舊專案執行指令、不要求舊專案導入 Spec Kit
+- [X] T027 [US2] 在 `tests/unit/test_sdd_rebuild_skill.py` 加入階段 2、3 與唯讀規則的內容檢查，以及部分涵蓋時標明各項來源（spec 或程式碼）的檢查
+- [X] T028 [US2] 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_scan.py tests/unit/test_sdd_rebuild_skill.py`，確認通過
 
 **Checkpoint**: US1 與 US2 皆可獨立運作
 
@@ -113,15 +113,15 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 ### Tests for User Story 3
 
-- [ ] T029 [P] [US3] 在 `tests/unit/test_sdd_rebuild.py` 加入 `disposition` 的完整測試：`keep` 恰好一個 `target` 項目且 `from` 只有它、`changes` 為空；`modify` 有 `changes`／`dropped` 需求／納入疑點；`merge` 的 `from` 至少兩個；`drop` 不在任何 `from`；納入疑點到 `keep` 項目時回報 `disposition`；「捨棄 1、合併 2、修改 1」產生 2 個 feature 的情境
-- [ ] T030 [P] [US3] 在 `tests/unit/test_sdd_rebuild_skill.py` 加入階段 5 與全新需求的內容檢查：先問全部保留或逐項檢視、疑點與待確認一律逐項問、一次一個決定且建議選項在最前並附理由、矛盾引用兩邊並請取捨、不納入全新需求並說明以 `/sdd-grill` 處理
+- [X] T029 [P] [US3] 在 `tests/unit/test_sdd_rebuild.py` 加入 `disposition` 的完整測試：`keep` 恰好一個 `target` 項目且 `from` 只有它、`changes` 為空；`modify` 有 `changes`／`dropped` 需求／納入疑點；`merge` 的 `from` 至少兩個；`drop` 不在任何 `from`；納入疑點到 `keep` 項目時回報 `disposition`；「捨棄 1、合併 2、修改 1」產生 2 個 feature 的情境
+- [X] T030 [P] [US3] 在 `tests/unit/test_sdd_rebuild_skill.py` 加入階段 5 與全新需求的內容檢查：先問全部保留或逐項檢視、疑點與待確認一律逐項問、一次一個決定且建議選項在最前並附理由、矛盾引用兩邊並請取捨、不納入全新需求並說明以 `/sdd-grill` 處理
 
 ### Implementation for User Story 3
 
-- [ ] T031 [US3] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `disposition` 規則與 `Item.reason`、`Target.changes` 的處理（data-model.md `Item.decision`、`Item.reason`、`Target.changes`、`Target.from`；`drop` 的 `reason` 可為 `null`），並確保 `target` 每個項目都以 `from` 指向舊項目、不存在「新增」（research.md R7）
-- [ ] T032 [US3] 擴充 `home/skills/sdd-rebuild/SKILL.md` 的階段 4（新專案既有內容：逐項呈現差異，由維護者決定對應、另外產生或捨棄；不改既有 spec）與階段 5（逐項決定）；加入「不納入全新需求」的規則與維護者中途結束時的處理（確認進度已存並說明沒有產生文件）
-- [ ] T033 [US3] 在 `tests/unit/test_sdd_rebuild.py` 加入新專案既有 constitution／spec 的測試：`constitution` 只能 `keep` 或 `amend`、`existing_spec` 對應不重複、既有檔案以指紋驗證未被覆蓋（FR-017、SC-008）
-- [ ] T034 [US3] 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_skill.py`，確認通過
+- [X] T031 [US3] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 實作 `disposition` 規則與 `Item.reason`、`Target.changes` 的處理（data-model.md `Item.decision`、`Item.reason`、`Target.changes`、`Target.from`；`drop` 的 `reason` 可為 `null`），並確保 `target` 每個項目都以 `from` 指向舊項目、不存在「新增」（research.md R7）
+- [X] T032 [US3] 擴充 `home/skills/sdd-rebuild/SKILL.md` 的階段 4（新專案既有內容：逐項呈現差異，由維護者決定對應、另外產生或捨棄；不改既有 spec）與階段 5（逐項決定）；加入「不納入全新需求」的規則與維護者中途結束時的處理（確認進度已存並說明沒有產生文件）
+- [X] T033 [US3] 在 `tests/unit/test_sdd_rebuild.py` 加入新專案既有 constitution／spec 的測試：`constitution` 只能 `keep` 或 `amend`、`existing_spec` 對應不重複、既有檔案以指紋驗證未被覆蓋（FR-017、SC-008）
+- [X] T034 [US3] 執行 `uv run --with pytest pytest tests/unit/test_sdd_rebuild.py tests/unit/test_sdd_rebuild_skill.py`，確認通過
 
 **Checkpoint**: US1–US3 皆可獨立運作
 
@@ -142,8 +142,8 @@ description: "009 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 
 - [ ] T037 [US4] 在同一個 commit 內完成：刪除 `home/skills/sdd-export/`（整個資料夾）、`tests/unit/test_sdd_export.py`、`tests/unit/test_sdd_export_skill.py`、`tests/unit/fixtures/sdd_export/`；改寫 `README.md`（刪除「從舊專案匯出養分」一節，「在新專案以養分重建」改為以舊專案的 constitution 與 spec 重建，只說明一個指令，skill 數量為 5，移除第 8 行與 97–110 行附近對 `sdd-export`、`.sdd-export/`、`lineage.json` 的說明）；改寫 `home/CLAUDE.md` 第 29 行的規則為「請我在新專案執行 `/sdd-rebuild <舊專案路徑>`」並保持「規則 + 預期」兩行格式，預期說明在新專案執行且舊專案不會被寫入
 - [ ] T038 [P] [US4] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 只改提到 sdd-export 副本的註解，行為不變
-- [ ] T039 [P] [US4] 改寫 `home/skills/sdd-rebuild/README.md`（繁體中文）：用途、`/sdd-rebuild <舊專案路徑>` 用法、前置需求（新專案已 `/sdd-init`、`uv`、同時部署 sdd-grill）、舊專案不被寫入、沒有 spec 時會導出、進度位置 `.specify/sdd-rebuild/` 與接續方式、下一步 `/sdd-drive`（FR-027）
-- [ ] T040 [US4] 在 `tests/unit/test_sdd_rebuild_skill.py` 加入 README 內容檢查（上述各項皆出現、不含 `sdd-export` 的使用說明、不含世代與教訓）
+- [X] T039 [P] [US4] 改寫 `home/skills/sdd-rebuild/README.md`（繁體中文）：用途、`/sdd-rebuild <舊專案路徑>` 用法、前置需求（新專案已 `/sdd-init`、`uv`、同時部署 sdd-grill）、舊專案不被寫入、沒有 spec 時會導出、進度位置 `.specify/sdd-rebuild/` 與接續方式、下一步 `/sdd-drive`（FR-027）
+- [X] T040 [US4] 在 `tests/unit/test_sdd_rebuild_skill.py` 加入 README 內容檢查（上述各項皆出現、不含 `sdd-export` 的使用說明、不含世代與教訓）
 - [ ] T041 [US4] 執行 `uv run --with pytest pytest`（全部測試），確認通過；SDD 相關檔案中 `grep -rn "sdd-export" README.md home/` 只剩 0 筆
 
 **Checkpoint**: 全部 user story 完成
