@@ -440,6 +440,51 @@ def test_script_and_work_description_have_no_absolute_paths_or_emails():
     assert not ABSOLUTE_PATH.search(templates) and not EMAIL.search(templates) and not CJK.search(templates)
 
 
+# ============================================== spec 009: parallel batches (its contracts/skill.md)
+
+
+def flat(body: str) -> str:
+    return " ".join(body.split())
+
+
+def test_batch_commands_are_not_for_the_main_session():
+    intro = flat(text().split("## General rules")[0])
+    assert "`batch-start` and `batch-end`" in intro and "only for the implement child session" in intro
+    assert "you MUST NOT run them" in intro
+
+
+def test_rule_8_limits_the_subagents():
+    assert "upper limit for the subagents" in rule(8)
+
+
+def test_batches_are_reported_in_stage_3():
+    body = flat(section("Stage 3:").split("| `run` result")[0])
+    for word in ("Reporting the batches", "task IDs", "`model`", "`inherit` as the model of the child session", "`result`",
+                 "`cap`", "`null`: no limit", "`remaining_percent`", "could not be read, so the limit was 2", "`warnings`",
+                 "`head-moved`", "`branch-changed`", "`tasks-changed`", "one after the other", "`unbatched` is not empty",
+                 "`batches` is `null`", "maintainer agrees", "`clear`"):
+        assert word in body, word
+
+
+def test_batches_are_reported_after_an_absence_an_interruption_and_at_the_end():
+    assert "Reporting the batches" in row("Stage 1", "last_attempt.auto")
+    assert "Reporting the batches" in flat(section("Stage 2"))
+    assert "all of its batches" in flat(section("Stage 5"))
+
+
+def test_failed_implement_lists_done_and_failed_tasks():
+    failed = row("Stage 3:", "outcome: failed")
+    assert "were done and which failed" in failed and "separate commit" in failed
+
+
+def test_readmes_explain_the_parallel_tasks():
+    readme = README_MD.read_text(encoding="utf-8")
+    for word in ("`[P]`", "subagent", "80% 以上", "50% 至未滿 80%", "30% 至未滿 50%", "未滿 30%", "查不到", "不看 7 天用量",
+                 "每批開始前", "同一個檔案", "註明未完成的 commit", "只做未完成的任務", "`batches.json`"):
+        assert word in readme, word
+    assert "同時執行" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+
 # ============================================== T057 walkthrough findings
 
 
