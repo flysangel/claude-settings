@@ -28,7 +28,7 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 **⚠️ CRITICAL**: 以下皆改 `SD`，須依序進行。
 
 - [X] T003 在 `SD` 實作紀錄 schema 2 與讀取 schema 1 自動升級（data-model.md「state.json」「batches.json」、D13）：`tool`、`handover`、`launch.fallback_model`、`outcome: unavailable`、新的 `detail.code`、批次任務的 `code`；唯讀指令不寫回
-- [ ] T004 在 `SD` 實作設定檔載入與排除檢查（D14）：沒有設定檔時不載入 `sdd_models.py`；`load_config`／`find_exclusion` 結果對應 `config`、`models`、`excluded`、`excluded_by`；新增 `models-invalid`、`models-dependency` 兩個 `reason` 與結束碼 3；`status` 輸出 `external`、`next.external`、`next.repair`；加入 `SDD_DRIVE_TOOLS` 與 `SDD_DRIVE_TEST_TIMING` 的 `start_seconds`、`task_seconds`（D16）
+- [X] T004 在 `SD` 實作設定檔載入與排除檢查（D14）：沒有設定檔時不載入 `sdd_models.py`；`load_config`／`find_exclusion` 結果對應 `config`、`models`、`excluded`、`excluded_by`；新增 `models-invalid`、`models-dependency` 兩個 `reason` 與結束碼 3；`status` 輸出 `external`、`next.external`、`next.repair`；加入 `SDD_DRIVE_TOOLS` 與 `SDD_DRIVE_TEST_TIMING` 的 `start_seconds`、`task_seconds`（D16）
 - [ ] T005 在 `SD` 新增 `worker/` 資料夾（加入本 skill 的清單、殘留時啟動前刪除、`clear` 也刪除）、`run --external` 旗標與其 `usage`／`external-not-allowed` 檢查，以及 `batch-start`／`batch-end` 在非 Claude 嘗試時回 `not-implementing`（contracts/cli.md）
 
 **Checkpoint**: schema、設定檔讀取與旗標就緒。

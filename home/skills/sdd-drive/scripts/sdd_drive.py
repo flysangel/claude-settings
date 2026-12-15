@@ -89,6 +89,28 @@ def G():
     return _cache["grill"]
 
 
+def models_path() -> Path:
+    """The script of /sdd-models; only needed on a machine that has its settings file."""
+    return Path(os.path.abspath(__file__)).parents[2] / "sdd-models" / "scripts" / "sdd_models.py"
+
+
+def load_models():
+    """sdd-models' script as a module, or None when it is missing or fails to load."""
+    if "models" not in _cache:
+        path = models_path()
+        if not path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("_sdd_drive_sdd_models", path)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+            module.grill()
+        except Exception:
+            return None
+        _cache["models"] = module
+    return _cache["models"]
+
+
 # ------------------------------------------------------------------ constants
 
 PHASES = ("plan", "tasks", "implement", "check")
@@ -212,11 +234,11 @@ FAILURE_KINDS = ("requirements", "blocked-task", "tests", "tooling", "other")
 
 STATUS_KEYS = (
     "speckit", "missing", "claude", "git", "branch", "own_dir", "running", "running_attempt", "driver", "last_attempt",
-    "pending_finalize", "dirty", "leftovers", "specs", "next",
+    "pending_finalize", "dirty", "leftovers", "external", "specs", "next",
 )
 NEXT_KEYS = (
     "action", "spec", "phase", "branch", "session_id", "model", "failures", "last_outcome", "limit", "auto_resume",
-    "test_command", "covers", "hints",
+    "test_command", "covers", "hints", "external", "repair",
 )
 
 USAGE = (
@@ -248,6 +270,9 @@ MESSAGES = {
     "batch-open": "the previous batch is still open; run batch-end first",
     "batch-stopped": "a task of this attempt failed or the branch changed; no further batch may start",
     "no-batch": "there is no open batch",
+    "external-not-allowed": "other models may not be used for this implement phase: {}",
+    "models-invalid": "the settings of /sdd-models cannot be used ({}); run /sdd-models",
+    "models-dependency": "there are settings for other models, but the sdd-models skill is not installed next to sdd-drive",
     "batches-unreadable": "the records in .specify/sdd-drive/batches.json are unreadable at {}",
 }
 
@@ -269,8 +294,8 @@ def fail(reason: str, *args, code: int | None = None, **fields) -> Failure:
     message = MESSAGES[reason].format(*args) if args else MESSAGES[reason]
     if code is None:
         code = EXIT_STATE if reason in ("dependency", "speckit-missing", "speckit-incomplete", "no-specs",
-                                        "claude-missing", "state-unreadable",
-                                        "batches-unreadable") else EXIT_FAILED
+                                        "claude-missing", "state-unreadable", "models-invalid",
+                                        "models-dependency", "batches-unreadable") else EXIT_FAILED
     return Failure(reason, message, code, **fields)
 
 
@@ -409,10 +434,22 @@ def validate_environment() -> None:
             value = json.loads(raw)
         except ValueError:
             raise Usage
-        if not isinstance(value, dict) or set(value) != {"poll_seconds", "margin_seconds", "watch_seconds"}:
+        needed = {"poll_seconds", "margin_seconds", "watch_seconds"}
+        if not isinstance(value, dict) or not needed <= set(value) <= needed | {"start_seconds", "task_seconds"}:
             raise Usage
         for item in value.values():
             if isinstance(item, bool) or not isinstance(item, (int, float)) or item < 0:
+                raise Usage
+    raw = os.environ.get("SDD_DRIVE_TOOLS")
+    if raw is not None:
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            raise Usage
+        if not isinstance(value, dict) or not set(value) <= set(WORKER_TOOLS):
+            raise Usage
+        for command in value.values():
+            if not isinstance(command, list) or not command or not all(isinstance(v, str) and v for v in command):
                 raise Usage
 
 
@@ -422,6 +459,81 @@ def claude_command() -> list[str] | None:
         return json.loads(raw)
     found = shutil.which("claude")
     return [found] if found else None
+
+
+# ------------------------------------------------- settings of /sdd-models (spec 011)
+
+
+def tool_commands() -> dict[str, list[str] | None]:
+    """The commands of the other tools; SDD_DRIVE_TOOLS replaces them in tests."""
+    raw = os.environ.get("SDD_DRIVE_TOOLS")
+    if raw is not None:
+        given = json.loads(raw)
+        return {name: given.get(name) for name in WORKER_TOOLS}
+    found = load_models().find_tools()
+    return {name: found.get(name) for name in WORKER_TOOLS}
+
+
+def settings_exist() -> bool:
+    """Whether anything is at the settings path; also True when that cannot be told."""
+    try:
+        os.lstat(Path.home() / ".claude" / "sdd-models.json")
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def read_settings(root: Path) -> dict:
+    """The `external` object of status. config is None when sdd-models is missing; excluded is None when not known."""
+    settings: dict = {"config": "absent", "models": [], "excluded": False, "excluded_by": None}
+    if not settings_exist():
+        return settings
+    settings["excluded"] = None
+    module = load_models()
+    if module is None:
+        settings["config"] = None
+        return settings
+    try:
+        settings["config"], config = module.load_config(Path.home())
+    except OSError:
+        settings["config"] = "unreadable"
+        return settings
+    if settings["config"] == "absent":
+        settings["excluded"] = False
+    if config is None:
+        return settings
+    commands = tool_commands()
+    settings["models"] = [{"tool": item["tool"], "model": item["model"], "found": bool(commands[item["tool"]])}
+                          for item in config["models"]]
+    try:
+        entry = module.find_exclusion(config, root)
+    except (module.ProjectUnknown, OSError):
+        return settings
+    settings["excluded"] = entry is not None
+    settings["excluded_by"] = clean_path(entry["path"]) if entry is not None else None
+    return settings
+
+
+def settings_problem(settings: dict) -> Failure | None:
+    """Settings that exist but cannot be trusted stop the run: the project may be excluded in them."""
+    if settings["config"] is None:
+        return fail("models-dependency")
+    if settings["config"] not in ("absent", "valid"):
+        return fail("models-invalid", settings["config"])
+    return None
+
+
+def external_refusal(settings: dict) -> str | None:
+    """Why no other model may be used in this project, or None."""
+    if settings["config"] != "valid":
+        return "no-settings"
+    if not settings["models"]:
+        return "no-models"
+    if settings["excluded"] is None:
+        return "project-unknown"
+    return "excluded" if settings["excluded"] else None
 
 
 # ------------------------------------------------------------ own folder
@@ -1124,6 +1236,23 @@ class Context:
         counts["test"] = sum(1 for t in self.state["tests"] if t["spec"] == spec and t["exit_code"] != 0)
         return {key: value for key, value in counts.items() if value}
 
+    def decided(self, spec: str) -> dict | None:
+        """The last implement attempt that was judged."""
+        found = [a for a in self.attempts_for(spec, "implement")
+                 if a["outcome"] in ("succeeded", "failed", "verify-failed")]
+        return found[-1] if found else None
+
+    def repair(self, spec: str) -> bool:
+        """Another tool did the last judged implement and it, or the last test after it, failed: Claude takes over."""
+        last = self.decided(spec)
+        if last is None or last["tool"] == "claude" or not tasks_generated(self.root, spec) \
+                or not plan_generated(self.root, spec):
+            return False
+        if last["outcome"] != "succeeded":
+            return True
+        tests = [t for t in self.state["tests"] if t["spec"] == spec and t["at"] >= last["ended_at"]]
+        return bool(tests) and tests[-1]["exit_code"] != 0
+
     def spec_state(self, spec: str) -> dict:
         root = self.root
         total, open_, _ = task_counts(root, spec)
@@ -1132,6 +1261,8 @@ class Context:
         elif not tasks_generated(root, spec):
             state, phase = "planned", "tasks"
             total, open_ = 0, 0
+        elif self.repair(spec):
+            state, phase = "failed", "implement"
         elif total - open_ == 0:
             state, phase = "tasked", "implement"
         elif open_:
@@ -1173,7 +1304,7 @@ def hints(root: Path, ctx: Context, row: dict, phase: str) -> dict:
     contracts = root / "specs" / spec / "contracts"
     models: list[str] = []
     for attempt in ctx.state["attempts"]:
-        if attempt["model"] not in models:
+        if attempt["tool"] == "claude" and attempt["model"] not in models:
             models.append(attempt["model"])
     result = {
         "requirements": len(set(re.findall(r"\bFR-\d+\b", spec_text))),
@@ -1223,6 +1354,7 @@ def blank_next(action: str) -> dict:
 def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock: bool = False) -> dict:
     """The status object (after the prerequisites passed). own_lock: this process holds the lock."""
     ctx = ctx or Context(root, state)
+    settings = read_settings(root)
     held = False if own_lock else lock_held(root)
     running = held or launch_recent(state)
     attempts = state["attempts"]
@@ -1261,6 +1393,7 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         nxt["spec"], nxt["phase"] = spec, phase
         nxt["branch"] = spec if ctx.git else None
         nxt["failures"] = current["failures"]
+        nxt["repair"] = ctx.repair(spec)
         if phase == "test":
             nxt["action"] = "test"
             command, _ = test_command(root, spec)
@@ -1269,13 +1402,17 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         else:
             on_phase = ctx.attempts_for(spec, phase)
             last_on_phase = on_phase[-1] if on_phase else None
-            if last_on_phase is not None and last_on_phase["outcome"] in RESUMABLE:
+            # The session of another tool cannot be resumed: its interrupted attempt is simply run again.
+            if last_on_phase is not None and last_on_phase["outcome"] in RESUMABLE and last_on_phase["tool"] == "claude":
                 nxt["action"] = "resume"
                 nxt["session_id"] = last_on_phase["session_id"]
                 nxt["model"] = last_on_phase["model"]
                 nxt["last_outcome"] = last_on_phase["outcome"]
                 nxt["limit"] = last_on_phase["limit"]
                 nxt["auto_resume"] = last_on_phase["auto_resume"]
+            elif phase == "implement":
+                refusal = external_refusal(settings) or ("failed-before" if current["failures"] else None)
+                nxt["external"] = {"allowed": refusal is None, "reason": refusal}
             nxt["hints"] = hints(root, ctx, current, phase)
     last_finished = finished[-1] if finished else None
     last_attempt = attempt_summary(last_finished, ("spec", "phase", "tool", "outcome", "auto", "handover", "limit",
@@ -1283,7 +1420,8 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
     if last_attempt is not None:
         last_attempt.update(batch_report(root, last_finished))
     leftovers = False
-    if dirty and nxt["action"] in ("resume", "finalize") and last is not None:
+    rerun = (nxt["action"] == "run" and last is not None and last["tool"] != "claude" and last["outcome"] == "interrupted")
+    if dirty and last is not None and (rerun or nxt["action"] in ("resume", "finalize")):
         leftovers = last["worktree"] is not None and last["worktree"] == worktree_fingerprint(root)
     return {
         "speckit": "ok",
@@ -1299,6 +1437,7 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         "pending_finalize": pending,
         "dirty": [clean_path(p) for p in dirty],
         "leftovers": leftovers,
+        "external": settings,
         "specs": rows,
         "next": nxt,
     }
@@ -2127,7 +2266,12 @@ def command_status(io: Io, options: dict) -> int:
         error.fields.pop("detail", None)
         error.fields.pop("claude", None)
         return io.failure(error, base)
-    return io.emit(compute_status(root, state))
+    status = compute_status(root, state)
+    if status["next"]["action"] in ("run", "resume", "test"):
+        problem = settings_problem(status["external"])
+        if problem is not None:
+            return io.failure(problem, status)
+    return io.emit(status)
 
 
 # ------------------------------------------------------------------- brief
@@ -2166,6 +2310,12 @@ def check_ready(root: Path, state: dict, ctx: Context) -> dict:
     return status
 
 
+def check_settings(status: dict) -> None:
+    problem = settings_problem(status["external"])
+    if problem is not None:
+        raise problem
+
+
 def check_dirty(status: dict) -> None:
     if status["dirty"] and not status["leftovers"]:
         raise fail("dirty", dirty=status["dirty"])
@@ -2198,6 +2348,7 @@ def command_run(io: Io, options: dict) -> int:
             raise fail("not-next", label)
         if fresh and not resume:
             raise fail("not-next", label)
+        check_settings(status)
         check_dirty(status)
         if ctx.git:
             prepare_branch(root, spec)
@@ -2887,6 +3038,7 @@ def command_test(io: Io, options: dict) -> int:
         nxt = status["next"]
         if nxt["action"] != "test" or nxt["spec"] != spec:
             raise fail("not-next", f"{spec} test")
+        check_settings(status)
         check_dirty(status)
         command, problem = test_command(root, spec)
         if command is None:
