@@ -1303,7 +1303,7 @@ def test_last_attempt_and_running_attempt(m, tmp_path):
     with hold_lock(root):
         data = status(m, root)
     assert data["last_attempt"] == {"spec": "001-alpha", "phase": "plan", "outcome": "interrupted", "auto": False,
-                                    "limit": None, "auto_resume": None, "ended_at": T1}
+                                    "limit": None, "auto_resume": None, "ended_at": T1, "batches": [], "unbatched": None}
     assert data["running_attempt"] == {"spec": "001-alpha", "phase": "plan", "model": "opus", "started_at": T1,
                                        "limit": None, "auto_resume": None}
     assert data["next"]["action"] == "wait" and data["next"]["spec"] == "001-alpha"
@@ -1323,7 +1323,10 @@ BRIEF_COMMON_ITEMS = [
 BRIEF_PHASE_ITEMS = {
     "plan": ["**Testing**:", "first backtick span", "same way on Windows and Linux", "Commit to the current branch",
              "Leave no uncommitted changes"],
-    "tasks": ["Notes", "`- [ ] T001", "need the maintainer or a push", "Commit to the current branch"],
+    "tasks": ["Notes", "`- [ ] T001", "need the maintainer or a push", "Commit to the current branch",
+              "`- [ ] T001 [P] Description with the file path`", "different files", "do not depend on",
+              "Where the design in plan.md allows it", "Every task names the files it changes",
+              "same file MUST NOT all be marked [P]", "MUST NOT modify plan.md or change the design"],
     "implement": ["only the unchecked tasks", "Check a task off as soon as it is done", "MUST NOT delete, rewrite or merge",
                   '"blocked-task"', "run the test command and make it pass", "`TESTCMD`",
                   "must not depend on the order"],
@@ -1353,6 +1356,34 @@ def test_brief_without_git_says_not_to_commit(m, tmp_path):
     root = make_project(tmp_path, git=False, specs={"001-alpha": {"plan": True}})
     text = drive(m, root, "brief", "--spec", "001-alpha", "--phase", "implement").text
     assert "not a git repository: do not commit" in text and "Commit to the current branch" not in text
+    section = text[text.index("## Parallel tasks"):text.index("## Git")]
+    assert "batch-start" in section and "Check off the tasks that are done." in section and "commit" not in section
+
+
+BATCH_ITEMS = [  # specs/009-sdd-drive-parallel-tasks/contracts/skill.md, in its order
+    "Tasks without [P]: do them yourself", "never at the same time as any other task", "dependencies are all done",
+    "belong to the phase of tasks.md you are working on", "even when there is only one",
+    "uv run \"$SDD_DRIVE_SCRIPT\" batch-start <<'JSON'", '{"tasks": [', '"files": ["src/a.py", "tests/test_a.py"]',
+    "including test files", "one single message", 'subagent_type: "sdd-task"', "run_in_background: false",
+    "leave model out when it is", 'not in "launch"', "other subagent", "full text", "paths of the design documents",
+    "only the tests of its own files", 'uv run "$SDD_DRIVE_SCRIPT" batch-end --done', "is interrupted, not failed",
+    "commit the files of those tasks together with tasks.md", "never reuse an earlier limit", 'When "next" is "stop"',
+    "separate commit", "the work is unfinished and names the task IDs", '"tasks" lists the failed task IDs',
+    '"branch-changed", do not commit', "interrupted a second time", "weaker model", "MUST NOT use a model stronger",
+    "first check the current state of its files", "Only you check tasks off and commit",
+    "changed only by these two commands", '"batch-input"', '"batch-stopped"', "MUST NOT skip the commands",
+]
+
+
+def test_implement_brief_holds_every_batch_item(m, tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True}})
+    text = " ".join(drive(m, root, "brief", "--spec", "001-alpha", "--phase", "implement").text.split())
+    for item in BATCH_ITEMS:
+        assert item in text, item
+    for phase in ("plan", "tasks", "check"):
+        other = drive(m, root, "brief", "--spec", "001-alpha", "--phase", phase).text
+        assert "## Parallel tasks" not in other and "batch-start" not in other
+        assert ("[P]" in other) is (phase == "tasks")
 
 
 def test_brief_resume_asks_to_check_the_files_first(m, tmp_path):
@@ -1485,6 +1516,48 @@ def test_child_receives_the_documented_arguments_and_the_brief(m, tmp_path, monk
     assert result.watched["attempts"][0]["model_used"] == ["claude-opus-test"]
 
 
+def test_only_the_implement_child_gets_the_agent_and_the_environment(m, tmp_path, monkeypatch):
+    monkeypatch.delenv("SDD_DRIVE_SCRIPT", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "opus")
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "1")
+    root = make_project(tmp_path, specs={"001-alpha": {}})
+    scenarios(monkeypatch, {"test_command": PASS_CMD})
+    for phase in ("plan", "tasks", "implement"):
+        assert run_phase(m, root, "001-alpha", phase).watched["attempts"][0]["outcome"] == "succeeded"
+    assert drive(m, root, "test", "--spec", "001-alpha").json["passed"] is True
+    run_phase(m, root, "001-alpha", "check")
+    plan, tasks, implement, check = calls(tmp_path)
+
+    def shape(argv: list[str]) -> list[str]:
+        return argv[:7] + argv[8:]  # without the session ID
+
+    for call in (plan, tasks, check):
+        assert shape(call["argv"]) == shape(plan["argv"]) and "--agents" not in call["argv"]
+        assert call["env"] == {"CLAUDE_CODE_SUBAGENT_MODEL": "opus", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"}
+    at = implement["argv"].index("--agents")
+    assert shape(implement["argv"][:at] + implement["argv"][at + 2:]) == shape(plan["argv"])
+    assert list(implement["env"]) == ["SDD_DRIVE_SCRIPT"]
+    assert os.path.samefile(implement["env"]["SDD_DRIVE_SCRIPT"], SCRIPT)
+    assert str(SCRIPT) not in implement["stdin"] + " ".join(implement["argv"])
+    raw = implement["argv"][at + 1]
+    assert not set(raw) & set("<>&\n")
+    assert json.loads(raw) == {"sdd-task": m.TASK_AGENT}
+
+
+def test_task_agent_holds_every_required_item(m):
+    agent = m.TASK_AGENT
+    assert list(agent) == ["description", "disallowedTools", "prompt"]  # no model: the child's model is the default
+    assert agent["disallowedTools"] == ["Agent", "Workflow", "Skill", "AskUserQuestion", "Bash(git push*)"]
+    prompt = " ".join(agent["prompt"].split())
+    for item in ("Do only the task you were assigned", "First check the current state of its files",
+                 "Change only the files you were assigned", "stop and report the failure",
+                 "MUST NOT change tasks.md, spec.md or plan.md of any spec, or any file under .specify/",
+                 "MUST NOT run any git command that changes state", "takes precedence over every commit and branch rule",
+                 "Run only the tests of your own files", "Do not ask questions", "Never write secret values"):
+        assert item in prompt, item
+    assert agent["prompt"].splitlines()[-2:] == ["RESULT: done", "RESULT: failed - <reason>"]
+
+
 def test_three_phases_succeed_and_record_worktree_and_task_ids(m, tmp_path, monkeypatch):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     scenarios(monkeypatch, {"test_command": PASS_CMD, "tasks": 4})
@@ -1542,7 +1615,9 @@ def test_watch_output_fields(m, tmp_path, monkeypatch):
     view = data["attempts"][0]
     assert list(view) == ["spec", "phase", "outcome", "auto", "counts_as_failure", "model", "model_used", "reason",
                           "session_id", "resume", "resume_failed", "duration_seconds", "summary", "failure", "detail",
-                          "limit", "convergence", "findings", "findings_total", "auto_resume", "permission_denials"]
+                          "limit", "convergence", "findings", "findings_total", "auto_resume", "permission_denials",
+                          "batches", "unbatched"]
+    assert (view["batches"], view["unbatched"]) == ([], None)
     assert view["permission_denials"] == ["WebFetch"]
     assert isinstance(view["duration_seconds"], int) and view["reason"] == "Design."
     assert data["state_after"] == {"state": "planned", "next_phase": "tasks", "tasks_total": 0, "tasks_open": 0}
@@ -2046,6 +2121,138 @@ def test_verify_failed_codes(m, tmp_path, monkeypatch, scenario, code, paths):
         assert (row["state"], row["next_phase"]) == ("failed", "implement")
 
 
+# ======================================================== spec 009: implement with batches
+
+PARALLEL_TASKS = """# Tasks: alpha
+
+- [ ] T001 Sequential in src/one.py
+- [ ] T002 [P] Write src/a.py
+- [ ] T003 [P] Write src/b.py
+- [ ] T004 [P] Also write src/b.py
+"""
+CANDIDATES = [{"id": "T002", "model": "haiku", "files": ["src/a.py"]},
+              {"id": "T003", "model": "sonnet", "files": ["src/b.py"]},
+              {"id": "T004", "model": "inherit", "files": ["src/b.py"]}]
+
+
+def parallel_project(tmp_path, monkeypatch, *usage):
+    """A project ready to implement PARALLEL_TASKS; usage is the utilization each probe answers."""
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": PARALLEL_TASKS}, "002-beta": {}})
+    monkeypatch.setenv("FAKE_CLAUDE_USAGE", json.dumps([{"five_hour": {"utilization": u}} for u in usage] or [{}]))
+    monkeypatch.setenv("FAKE_CLAUDE_PROBE_LOG", str(tmp_path / "probe-log.jsonl"))
+    monkeypatch.setenv("FAKE_CLAUDE_BATCH_LOG", str(tmp_path / "batch-log.jsonl"))
+    return root
+
+
+def batch_log(tmp_path) -> list[dict]:
+    return [json.loads(line) for line in (tmp_path / "batch-log.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def test_implement_runs_batches_and_reports_them(m, tmp_path, monkeypatch):
+    root = parallel_project(tmp_path, monkeypatch, 0.15, 0.55)
+    scenarios(monkeypatch, {"do": ["batch", "implement"], "batch": {"tasks": CANDIDATES}})
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert view["outcome"] == "succeeded", view
+    assert view["batches"] == [
+        {"id": 1, "remaining_percent": 85, "cap": None, "warnings": [],
+         "tasks": [{"id": "T002", "model": "haiku", "result": "done"},
+                   {"id": "T003", "model": "inherit", "result": "done"}]},
+        {"id": 2, "remaining_percent": 45, "cap": 2, "warnings": [],
+         "tasks": [{"id": "T004", "model": "inherit", "result": "done"}]}]
+    assert view["unbatched"] == []
+    assert batch_log(tmp_path)[0]["output"]["deferred"] == [{"id": "T004", "why": "file-conflict"}]
+    last = status(m, root)["last_attempt"]
+    assert (last["batches"], last["unbatched"]) == (view["batches"], [])
+    assert drive(m, root, "watch").watched["attempts"][0]["batches"] == view["batches"]
+    stored = (root / ".specify/sdd-drive/batches.json").read_text(encoding="utf-8")
+    assert str(root) not in stored and "sdd_drive.py" not in stored
+
+
+def test_parallel_tasks_done_outside_a_batch_are_reported(m, tmp_path, monkeypatch):
+    root = parallel_project(tmp_path, monkeypatch)
+    scenarios(monkeypatch, {"do": ["batch", "implement"], "batch": {"tasks": CANDIDATES[:1]}})
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert (view["outcome"], view["unbatched"]) == ("succeeded", ["T003", "T004"])
+
+
+def test_one_failed_task_of_three_keeps_the_others_and_stops(m, tmp_path, monkeypatch):
+    root = parallel_project(tmp_path, monkeypatch)
+    tasks = [CANDIDATES[0], CANDIDATES[1], dict(CANDIDATES[2], files=["src/c.py"])]
+    report = {"status": "failed", "summary": "T002 and T004 done, T003 failed", "tasks": ["T003"],
+              "failure": {"kind": "other", "step": "T003", "reason": "a file is missing"}}
+    scenarios(monkeypatch, {"do": ["batch"], "batch": {"tasks": tasks, "failed": ["T003"]}, "report": report,
+                            "commit": False},
+              {"do": ["batch", "implement"], "batch": {"tasks": [CANDIDATES[1]]}})
+    data = run_phase(m, root, "001-alpha", "implement").watched
+    view = data["attempts"][0]
+    assert (view["outcome"], view["counts_as_failure"], view["failure"]["tasks"]) == ("failed", True, ["T003"])
+    assert [(t["id"], t["result"]) for b in view["batches"] for t in b["tasks"]] == [
+        ("T002", "done"), ("T003", "failed"), ("T004", "done")]
+    assert (data["state_after"]["state"], data["state_after"]["tasks_open"]) == ("failed", 2)
+    assert [entry["command"] for entry in batch_log(tmp_path)] == ["batch-start", "batch-end"]
+    assert batch_log(tmp_path)[1]["output"]["next"] == "stop"
+    assert git_run(root, "log", "--format=%s").splitlines()[:2] == ["unfinished work of T003",
+                                                                    "fake batch 1: T002 T004"]
+    now = status(m, root)
+    assert now["dirty"] == [] and (now["next"]["action"], now["next"]["spec"]) == ("run", "001-alpha")
+    # After the fix only the open tasks are left.
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert (view["outcome"], view["unbatched"]) == ("succeeded", [])
+    assert [t["id"] for b in view["batches"] for t in b["tasks"]] == ["T003"]
+    assert status(m, root)["specs"][0]["failures"] == {"implement": 1}
+
+
+def test_child_that_ends_during_a_batch_is_interrupted_not_failed(m, tmp_path, monkeypatch):
+    root = parallel_project(tmp_path, monkeypatch)
+    scenarios(monkeypatch, {"do": ["batch"], "batch": {"tasks": CANDIDATES, "leave_open": True}, "commit": False,
+                            "no_result": True},
+              {"do": ["batch", "implement"], "batch": {"tasks": CANDIDATES}})
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert (view["outcome"], view["counts_as_failure"]) == ("interrupted", False)
+    assert [t["result"] for t in view["batches"][0]["tasks"]] == ["interrupted", "interrupted"]
+    now = status(m, root)
+    assert (now["next"]["action"], now["leftovers"], now["specs"][0]["failures"]) == ("resume", True, {})
+    view = run_phase(m, root, "001-alpha", "implement", "sonnet", "Mechanical work.", "--resume").watched["attempts"][0]
+    assert view["outcome"] == "succeeded", view
+    assert [b["id"] for b in view["batches"]] == [2, 3]
+
+
+def test_unreadable_batches_do_not_stop_the_child(m, tmp_path, monkeypatch):
+    root = parallel_project(tmp_path, monkeypatch)
+    write_state(root, blank_state())
+    path = root / ".specify/sdd-drive/batches.json"
+    path.write_bytes(b"{broken")
+    scenarios(monkeypatch, {"do": ["batch", "implement"], "batch": {"tasks": CANDIDATES}})
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert (view["outcome"], view["batches"], view["unbatched"]) == ("succeeded", None, None)
+    assert batch_log(tmp_path)[0]["code"] == 3 and path.read_bytes() == b"{broken"
+    assert status(m, root)["last_attempt"]["batches"] is None
+    assert drive(m, root, "clear").code == 0
+    assert not path.exists()
+
+
+def test_records_written_before_spec_009_are_still_readable(m, tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (2, 1)}})
+    write_state(root, blank_state(attempts=[attempt(1, phase="implement", outcome="interrupted")]))
+    last = status(m, root)["last_attempt"]
+    assert (last["batches"], last["unbatched"]) == ([], None)
+
+
+def test_finalize_shows_the_open_batch_of_a_vanished_driver(m, tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": PARALLEL_TASKS}})
+    write_state(root, blank_state(attempts=[attempt(1, phase="implement", outcome=None)]))
+    m.save_batches(root, {"tool": "sdd-drive", "schema": 1,
+                          "runs": [{"attempt": 1, "parallel_open": ["T002"], "unbatched": None}],
+                          "batches": [{"id": 1, "attempt": 1, "started_at": T0, "ended_at": None,
+                                       "remaining_percent": None, "cap": 2, "head": None, "branch": None,
+                                       "tasks_hash": "sha256:" + "0" * 64,
+                                       "tasks": [dict(CANDIDATES[0], result=None)], "warnings": []}]})
+    data = drive(m, root, "finalize").json
+    assert (data["outcome"], data["unbatched"]) == ("interrupted", None)
+    assert data["batches"] == [{"id": 1, "remaining_percent": None, "cap": 2, "warnings": [],
+                                "tasks": [{"id": "T002", "model": "haiku", "result": None}]}]
+
+
 def test_push_is_verify_failed(m, tmp_path, monkeypatch):
     root = implementing(tmp_path, remote=True)
     scenarios(monkeypatch, {"do": ["implement", "push"]})
@@ -2149,7 +2356,9 @@ def test_finalize_records_interrupted_with_the_fingerprint(m, tmp_path):
     result = drive(m, root, "finalize")
     assert result.code == 0, result.describe()
     data = result.json
-    assert list(data) == ["spec", "phase", "model", "started_at", "outcome", "auto_resume", "state_after"]
+    assert list(data) == ["spec", "phase", "model", "started_at", "outcome", "auto_resume", "state_after", "batches",
+                          "unbatched"]
+    assert (data["batches"], data["unbatched"]) == ([], None)
     assert (data["spec"], data["phase"], data["model"], data["started_at"], data["outcome"]) == (
         "001-alpha", "plan", "opus", T0, "interrupted")
     assert data["state_after"] == {"state": "not-started", "next_phase": "plan", "tasks_total": 0, "tasks_open": 0}
@@ -2566,6 +2775,8 @@ def test_clear_writes_an_empty_record(m, tmp_path):
     (folder / "cancel").write_bytes(b"")
     (folder / ".state.json.x.tmp").write_bytes(b"")
     (folder / ".cancel.y.tmp").write_bytes(b"")
+    (folder / "batches.json").write_bytes(b"{}")
+    (folder / ".batches.json.z.tmp").write_bytes(b"")
     assert status(m, root)["own_dir"] == "ours"
     result = drive(m, root, "clear")
     assert result.code == 0 and result.json == {"cleared": True, "baseline_reset": True}
