@@ -23,6 +23,8 @@ Environment:
     "report"      the structured_output (default {"status": "completed", "summary": "done"}); null leaves it out
     "result"      fields merged into the result object (e.g. {"is_error": true, "api_error_status": 401})
     "events"      extra stream-json lines written before the result
+    "reset_in"    seconds from now: the reset time put into those events when they are written, so that a slow
+                  start cannot leave it in the past
     "no_result"   true: exit without writing a result line
     "exit"        exit code (default 0)
     "fail_resume" true: when started with --resume, answer like a missing session (is_error, num_turns 0)
@@ -312,6 +314,10 @@ def main() -> int:
     if scenario.get("sleep"):
         time.sleep(float(scenario["sleep"]))
     for event in scenario.get("events") or []:
+        if "reset_in" in scenario:
+            info = event["rate_limit_info"]
+            for holder in (info, *info["unifiedWindows"].values()):
+                holder["resetsAt"] = time.time() + float(scenario["reset_in"])
         emit(event)
     emit({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "working"}]},
           "session_id": session})

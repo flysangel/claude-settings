@@ -596,7 +596,7 @@ def test_slow_tool_that_shows_work_is_not_ended(m, tmp_path, monkeypatch, sign):
 def test_usage_limit_of_claude_after_the_handover_resumes_as_before(m, tmp_path, monkeypatch):
     settings(tmp_path, "agy/gemini-a")
     fake(monkeypatch, runs={"*": {"*": CANNOT}})
-    scenarios(monkeypatch, {"do": [], "events": [window_event(time.time() + 1)], "report": None,
+    scenarios(monkeypatch, {"do": [], "events": [window_event(None)], "reset_in": 1, "report": None,
                             "result": {"is_error": True, "api_error_status": 429, "result": "usage limit"}}, {})
     root = project(tmp_path, SEQUENTIAL)
     external(m, root)
