@@ -102,14 +102,14 @@ def test_no_personal_information():
 
 # --------------------------------------------- US2: 規格驅動開發引用的 skill
 
-SDD_SKILLS = {"sdd-init", "sdd-update", "sdd-grill", "sdd-export", "sdd-rebuild", "sdd-drive"}
+SDD_SKILLS = {"sdd-init", "sdd-update", "sdd-grill", "sdd-rebuild", "sdd-drive"}
 
 
 def referenced_sdd_skills() -> set[str]:
     return set(re.findall(r"sdd-[a-z0-9]+(?:-[a-z0-9]+)*", read_text()))
 
 
-def test_referenced_sdd_skills_are_exactly_the_six_provided():
+def test_referenced_sdd_skills_are_exactly_the_five_provided():
     referenced = referenced_sdd_skills()
 
     assert "sdd-derive" not in referenced
@@ -133,3 +133,24 @@ def test_referenced_skills_exist_in_home_skills():
 
     for name in referenced:
         assert (SKILLS_DIR / name / "SKILL.md").is_file(), name
+
+
+# ------------------------------------------- spec 012: 只剩一個重生指令
+
+
+def test_the_rebuild_rule_names_only_sdd_rebuild_in_the_new_project():
+    lines = dict(parse_sections(read_text()))["規格驅動開發"]
+    rule = next(r for r in parse_rules(lines) if "舊專案" in " ".join(r) and "重生" in " ".join(r))
+    joined = " ".join(rule)
+
+    assert "/sdd-rebuild <舊專案路徑>" in joined
+    assert "新專案" in joined
+    assert "sdd-export" not in joined
+    assert "不會被寫入" in joined
+
+
+def test_neither_claude_md_nor_the_readme_mentions_sdd_export():
+    assert "sdd-export" not in read_text()
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "sdd-export" not in readme
+    assert len(SDD_SKILLS) == 5

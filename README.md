@@ -5,8 +5,8 @@
 
 > **目前狀態**：部署工具（spec 001）已合併進 `main`，Linux 與 Windows 的 CI 都通過，下方的指令已可使用。
 > `home/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
-> `sdd-export` skill（spec 006）、`sdd-rebuild` skill（spec 007）與 `sdd-drive` skill（spec 008）；`CLAUDE.md` 引用的
-> 6 個 SDD skill 都已提供。
+> `sdd-rebuild` skill（spec 007，spec 012 起改以舊專案的 constitution 與 spec 重建）與 `sdd-drive` skill（spec 008）；
+> `CLAUDE.md` 引用的 5 個 SDD skill 都已提供。
 
 ## 安裝與更新
 
@@ -104,24 +104,16 @@ Windows PowerShell：
 產生完畢後 `.specify/feature.json` 指向這一批編號最小的 spec，下一步是 `/sdd-drive`。
 前置需求：專案已導入 Spec Kit（`/sdd-init`）、`uv`。細節見 [home/skills/sdd-grill/README.md](home/skills/sdd-grill/README.md)。
 
-## 從舊專案匯出養分
+## 在新專案以舊專案的 constitution 與 spec 重建
 
 | 指令 | 作用 |
 |---|---|
-| `/sdd-export [範圍路徑...]` | 在舊專案把原則、各功能的需求與相依、經驗教訓與世代資訊整理成草稿，你逐項決定並確認後寫入 `.sdd-export/` |
+| `/sdd-rebuild <舊專案路徑>` | 在新專案執行：以舊專案既有的 constitution 與 spec 為依據，你逐項保留、修改、合併或捨棄，確認後由 Spec Kit 依相依順序產生 constitution 與 spec |
 
-只讀取專案、不需要 Spec Kit；確認之前不寫入任何檔案，也只寫 `.sdd-export/`。下一步是在新專案執行 `/sdd-rebuild`。
-前置需求：`uv`；`git` 非必要。細節見 [home/skills/sdd-export/README.md](home/skills/sdd-export/README.md)。
-
-## 在新專案以養分重建
-
-| 指令 | 作用 |
-|---|---|
-| `/sdd-rebuild <舊專案路徑>` | 在新專案讀取舊專案的養分，你逐項保留、修改、合併、捨棄並加入新需求，確認後由 Spec Kit 產生 constitution 與 spec，並留下世代紀錄 |
-
-確認最終摘要之前不寫入 constitution、`specs/` 與世代紀錄；不修改舊專案（舊專案還沒有養分而你同意代為匯出時，只寫它的 `.sdd-export/`）。
-進度存在不入庫的 `.specify/sdd-rebuild/`，中斷後再執行會接續。世代紀錄 `.sdd-rebuild/lineage.json` MUST 提交，下一次 `/sdd-export` 需要它。
-完成後下一步是 `/sdd-drive`。前置需求：新專案已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-export` 與 `sdd-grill`、`uv`。
+只有這一個指令，不需要先在舊專案執行任何指令。舊專案只被讀取、從頭到尾不會被寫入；沒有 spec 或只有部分時，
+從舊專案的文件、設定、測試與程式碼導出，每項需求附依據。確認摘要之前不寫入 constitution 與 `specs/`；全新的需求不納入，
+重建完成後以 `/sdd-grill` 處理。進度存在不入庫的 `.specify/sdd-rebuild/`，中斷後再執行會接續。
+完成後下一步是 `/sdd-drive`。前置需求：新專案已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv`。
 細節見 [home/skills/sdd-rebuild/README.md](home/skills/sdd-rebuild/README.md)。
 
 ## 由子 session 依序把每份 spec 做到完成
