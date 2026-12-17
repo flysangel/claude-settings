@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -788,6 +789,49 @@ def test_records_changed_by_a_tool_are_put_back(m, tmp_path, monkeypatch):
     assert read_state(root)["attempts"][0]["outcome"] == "verify-failed"
     assert read_batches(root)["batches"][0]["tasks"][0]["result"] == "failed"
     assert own_file(root, ".gitignore").read_bytes() == OWN_GITIGNORE
+
+
+def damaged_while_locked(m, tmp_path: Path, name: str) -> tuple:
+    """A finished run whose record `name` is then damaged while the driver's lock is held, as while a tool works."""
+    settings(tmp_path, "agy/gemini-a")
+    root = project(tmp_path, SEQUENTIAL)
+    external(m, root)
+    path = own_file(root, name)
+    original = path.read_bytes()
+    lock = m.Lock(root)
+    assert lock.try_acquire()
+    path.write_bytes(b"{}")
+    return root, lock, path, original
+
+
+@pytest.mark.parametrize("name", ["state.json", ".gitignore"])
+def test_watch_waits_until_the_records_are_put_back(m, tmp_path, monkeypatch, name):
+    root, lock, path, original = damaged_while_locked(m, tmp_path, name)
+    timing(monkeypatch, watch_seconds=30)
+
+    def put_back() -> None:
+        path.write_bytes(original)
+        lock.release()
+
+    later = threading.Timer(0.5, put_back)
+    later.start()
+    try:
+        result = drive(m, root, "watch")
+    finally:
+        later.join()
+    assert (result.code, result.json["status"]) == (0, "finished"), result.describe()
+    assert [a["outcome"] for a in result.json["attempts"]] == ["succeeded"]
+
+
+@pytest.mark.parametrize("name", ["state.json", ".gitignore"])
+def test_watch_out_of_time_says_running_while_the_records_cannot_be_read(m, tmp_path, monkeypatch, name):
+    root, lock, path, original = damaged_while_locked(m, tmp_path, name)
+    timing(monkeypatch, watch_seconds=0.3)
+    try:
+        result = drive(m, root, "watch")
+    finally:
+        lock.release()
+    assert (result.code, result.json["status"], result.json["attempts"]) == (0, "running", []), result.describe()
 
 
 def test_commit_refused_by_a_hook(m, tmp_path):

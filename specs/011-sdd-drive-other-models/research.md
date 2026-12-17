@@ -231,4 +231,5 @@
 - **「列檔案」時有變更**：視為 `unexpected-files`，變更放進註明未完成的 commit。清單中含受保護的檔案或 tasks.md 的任務，視為檔案不明。
 - **阻擋 push 的位址**：使用不存在的協定 `sdd-drive-blocked://`，所以一定失敗，也不連線。
 - **工具執行中改壞紀錄**：driver 要到該批結束才還原。這段期間 `run` 與 `watch` 讀不到紀錄時，只要 driver 還持有鎖就繼續等，不回報 `conflict` 或 `state-unreadable`；
-  否則主 session 會在流程仍在進行時誤報並停止。
+  否則主 session 會在流程仍在進行時誤報並停止。等待時間用完時仍讀不到，回報 `status: running` 與空的 `attempts`
+  （主 session 本來就不報細節，只再執行一次 `watch`）。`watch` 指令進入等待前不另外讀一次紀錄。

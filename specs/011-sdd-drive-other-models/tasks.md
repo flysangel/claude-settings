@@ -145,4 +145,4 @@ description: "011 sdd-drive 可把 implement 交給 Claude 以外的模型 的�
 
 ## Phase 9: Convergence
 
-- [ ] T033 讓 `home/skills/sdd-drive/scripts/sdd_drive.py` 的 `command_watch` 在 driver 仍持有鎖而紀錄暫時讀不到時繼續等待：它在進入 `watch_loop` 前直接呼叫 `read_records`，會立刻回報 `conflict` 或 `state-unreadable`；並在 `tests/unit/test_sdd_drive_external.py` 新增以 `watch` 指令接手時的測試 per plan: research.md 實作時的補充決定「工具執行中改壞紀錄」 (partial)
+- [X] T033 讓 `home/skills/sdd-drive/scripts/sdd_drive.py` 的 `command_watch` 在 driver 仍持有鎖而紀錄暫時讀不到時繼續等待：它在進入 `watch_loop` 前直接呼叫 `read_records`，會立刻回報 `conflict` 或 `state-unreadable`；並在 `tests/unit/test_sdd_drive_external.py` 新增以 `watch` 指令接手時的測試 per plan: research.md 實作時的補充決定「工具執行中改壞紀錄」 (partial)
