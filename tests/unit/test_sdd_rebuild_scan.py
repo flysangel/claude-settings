@@ -260,7 +260,7 @@ def test_a_name_that_is_not_utf8_is_excluded_and_output_stays_json(sdd_rebuild, 
         os.mkdir(os.path.join(os.fsencode(old), b"dir-\xfe"))
         with open(os.path.join(os.fsencode(old), b"dir-\xfe", b"in.txt"), "wb") as handle:
             handle.write(b"y\n")
-    except OSError:
+    except (OSError, UnicodeError):  # Windows refuses the bytes with UnicodeDecodeError
         pytest.skip("the platform cannot create a file name that is not UTF-8")
     new = make_rebuild_new(tmp_path)
     for args in (("check",), ("files",)):
@@ -291,7 +291,7 @@ def add_spec_not_utf8(project: Path) -> None:
         os.makedirs(folder)
         with open(os.path.join(folder, b"spec.md"), "wb") as handle:
             handle.write(SPEC.encode("utf-8"))
-    except OSError:
+    except (OSError, UnicodeError):
         pytest.skip("the platform cannot create a file name that is not UTF-8")
 
 
@@ -345,7 +345,7 @@ def test_an_old_project_that_resolves_to_a_path_that_is_not_utf8_is_shown(sdd_re
     try:
         os.mkdir(holder)
         (tmp_path / "link").symlink_to(os.fsdecode(holder), target_is_directory=True)
-    except OSError:
+    except (OSError, UnicodeError):
         pytest.skip("the platform cannot create such a folder or link")
     make_rebuild_old(Path(os.fsdecode(holder)), name="old", specs={"001-alpha": SPEC})
     new = make_rebuild_new(tmp_path)
