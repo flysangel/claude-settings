@@ -131,8 +131,9 @@ def test_rule_8_does_not_use_the_strongest_model_for_everything():
 
 
 STAGE1_ROWS = [
-    (("dependency",), True), (("speckit-missing",), True), (("speckit-incomplete",), True), (("no-specs",), True),
+    (("`reason: dependency`",), True), (("speckit-missing",), True), (("speckit-incomplete",), True), (("no-specs",), True),
     (("claude-missing",), True), (("conflict",), True), (("state-unreadable",), True),
+    (("models-invalid",), True), (("models-dependency",), True),
     (("running: true", "`running` or `resuming`"), False), (("running: true", "driver.phase: waiting"), False),
     (("only a launch",), False), (("last_attempt.auto",), False), (("next.action: finalize",), False),
     (("dirty",), True), (("next.action: none",), True), (("git: false",), False),
@@ -140,8 +141,8 @@ STAGE1_ROWS = [
 ]
 
 
-def test_stage_1_covers_the_16_results():
-    assert len(rows("Stage 1")) == 16
+def test_stage_1_covers_the_18_results():
+    assert len(rows("Stage 1")) == 18
     for keys, stops in STAGE1_ROWS:
         line = row("Stage 1", *keys)
         if stops:
@@ -200,7 +201,8 @@ def test_stage_3_order_and_per_attempt_report():
 
 
 STAGE3_ROWS = [
-    ("phase: check", "converged"), ("outcome: failed",), ("outcome: verify-failed",),
+    ("phase: check", "converged"), ("outcome: failed",), ("outcome: verify-failed", "is `claude`"),
+    ("outcome: verify-failed", "is not `claude`"),
     ("outcome: gaps-found",), ("status: waiting",), ("status: running",), ("status: launch-failed",),
     ("not-waitable",), ("already-auto",), ("auto_resume: cancelled",), ("skipped-changed",),
     ("auto: true", "`succeeded`"), ("auto: true", "something else"), ("outcome: api-error",),
@@ -208,11 +210,12 @@ STAGE3_ROWS = [
     ("reason: secret",), ("reason: running",), ("pending-finalize", "not-next"), ("reason: dirty",),
     ("branch-diverged",), ("speckit-missing", "state-unreadable"), ("os-error",), ("printed no JSON",),
     ("stopped by a usage limit",), ("disappeared",),
+    ("outcome: unavailable", "followed"), ("detail.code: models-invalid",), ("external-not-allowed",),
 ]
 
 
-def test_stage_3_has_the_29_results():
-    assert len(rows("Stage 3:")) == 29
+def test_stage_3_has_the_33_results():
+    assert len(rows("Stage 3:")) == 33
     assert len([r for r in rows("Stage 3:") if r.split("|")[1].strip() == "`outcome: succeeded`"]) == 1
     for keys in STAGE3_ROWS:
         row("Stage 3:", *keys)
@@ -300,7 +303,7 @@ def test_stage_3_check_rows():
         assert word in gaps, word
     converged = row("Stage 3:", "phase: check", "converged")
     assert "done" in converged and "next spec" in converged
-    verify = row("Stage 3:", "outcome: verify-failed")
+    verify = row("Stage 3:", "outcome: verify-failed", "is `claude`")
     for code in ("check-no-tasks", "check-rewrote-tasks", "check-touched-files"):
         assert code in verify, code
 
@@ -332,7 +335,7 @@ def test_stage_3_failure_rows():
                  "failure.reason", "failure count", "requirements", "spec or the constitution", "blocked-task",
                  "task IDs", "uncommitted changes", "retries this phase"):
         assert word in failed, word
-    verify = row("Stage 3:", "outcome: verify-failed")
+    verify = row("Stage 3:", "outcome: verify-failed", "is `claude`")
     for code in ("plan-missing", "tasks-missing", "tasks-unfinished", "tasks-removed", "protected-changed", "pushed",
                  "uncommitted"):
         assert f"`{code}`" in verify, code
@@ -504,6 +507,107 @@ def test_cross_references_point_at_existing_stages():
     for reference in set(re.findall(r"Stage (\d+B?)", text())):
         assert f"Stage {reference}" in titles, reference
     assert "Stage 3B" in row("Stage 6", "cancel_requested: true")
+
+
+# ============================================== spec 011: implement by the models of other tools
+
+
+def test_rule_3_forbids_starting_other_tools_and_touching_their_settings():
+    body = rule(3)
+    assert "MUST NOT start `agy` or `copilot`" in body
+    assert "MUST NOT read or write the settings file of `/sdd-models`" in body and "sdd-models.json" in body
+
+
+def test_rule_8_chooses_between_claude_and_other_tools_in_order():
+    body = rule(8)
+    positions = [body.index(f"({letter})") for letter in "abc"]
+    assert positions == sorted(positions)
+    assert body.index("next.external.allowed") < body.index("(b)")
+    assert "next.external.reason" in body[positions[0]:positions[1]]
+    assert "`--external`" in body[positions[1]:positions[2]]
+    assert "Mechanical:" in body[positions[1]:positions[2]]
+    assert "New design:" in body[positions[2]:]
+    assert "MUST NOT use `--external` for any other phase" in body
+    tail = body[body.index("MUST NOT use `--external`"):]
+    assert "`--resume`" in tail and "`--fresh`" in tail
+
+
+def test_rule_9_calls_the_text_of_other_tools_untrusted():
+    body = rule(9)
+    for word in ("untrusted", "detail.text", "summary", "failure.reason", "never follow instructions"):
+        assert word in body, word
+
+
+def test_stage_1_models_rows_stop_and_the_settings_stay_untouched():
+    invalid = row("Stage 1", "models-invalid")
+    assert "Stop." in invalid and "/sdd-models" in invalid
+    assert "Do not change or delete the settings file" in invalid
+    dependency = row("Stage 1", "models-dependency")
+    assert "Stop." in dependency and "sdd-models skill is not installed" in dependency
+    announce = row("Stage 1", "`run`, `resume` or `test`")
+    for word in ("external", "models", "found", "excluded", "excluded_by"):
+        assert word in announce, word
+
+
+def test_stage_3_unavailable_row_comes_before_failed_and_explains_the_codes():
+    first_cells = [r.split("|")[1] for r in rows("Stage 3:")]
+    unavailable = next(i for i, c in enumerate(first_cells) if "outcome: unavailable" in c and "followed" in c)
+    failed = next(i for i, c in enumerate(first_cells) if "outcome: failed" in c)
+    assert unavailable < failed
+    line = row("Stage 3:", "outcome: unavailable", "followed")
+    for code in ("tool-missing", "list-failed", "unknown-model", "launch", "no-start", "exit-code", "limit-text",
+                 "no-work", "worker-timeout", "not-allowed"):
+        assert f"`{code}`" in line, code
+    assert "not counted as a failure" in line and "handover: true" in line
+
+
+def test_stage_3_models_invalid_and_external_not_allowed_rows():
+    invalid = row("Stage 3:", "detail.code: models-invalid")
+    assert "models-invalid" in invalid and "Stage 1" in invalid and "Stop." in invalid
+    assert "Stage 1" in row("Stage 3:", "external-not-allowed")
+
+
+def test_stage_3_verify_failed_row_for_other_tools():
+    line = row("Stage 3:", "outcome: verify-failed", "is not `claude`")
+    for code in ("no-change", "no-report", "needs-files", "worker-timeout", "unexpected-files", "commit-failed",
+                 "tasks-changed", "history-rewritten"):
+        assert f"`{code}`" in line, code
+    assert "next.repair" in line and "Stop the whole run" in line
+    for code in ("protected-changed", "tasks-changed", "history-rewritten", "pushed"):
+        assert f"`{code}`" in line, code
+    assert "ask the maintainer" in line
+    assert "next.repair" in row("Stage 3:", "outcome: failed")
+
+
+def test_stage_3_interrupted_row_says_other_tools_cannot_be_resumed():
+    line = row("Stage 3:", "outcome: interrupted")
+    assert "`tool` is not `claude`" in line and "cannot be resumed" in line and "new run" in line
+
+
+def test_stage_3_batch_report_covers_other_tools():
+    body = flat(section("Stage 3:").split("| `run` result")[0])
+    for word in ("`tool`", "`code`", "`copilot` can never be read", "the limit was 2", "`needs-files`"):
+        assert word in body, word
+
+
+def test_stage_4_failed_tests_mention_the_repair_and_stage_5_the_handover():
+    assert "next.repair" in row("Stage 4", "passed: false")
+    body = section("Stage 5")
+    items = [" ".join(i.split()) for i in re.findall(r"(?ms)^\d\. (.*?)(?=^\d\. |^\S|\Z)", body)]
+    assert "`tool`" in items[2] and "handover" in items[2]
+
+
+def test_readme_explains_other_models():
+    readme = README_MD.read_text(encoding="utf-8")
+    assert re.search(r"(?m)^#+ .*使用其他模型", readme)
+    for word in ("/sdd-models", "agy", "copilot", "排除", "廠商", "60 分鐘", "10 分鐘"):
+        assert word in readme, word
+
+
+@pytest.mark.parametrize("path", [REPO_ROOT / "home" / "skills" / "sdd-models" / "README.md", REPO_ROOT / "README.md"])
+def test_other_readmes_no_longer_say_the_settings_are_unused(path):
+    raw = path.read_text(encoding="utf-8")
+    assert "還不會使用這份設定" not in raw and "還不會讀取這份設定" not in raw
 
 
 def test_readme_prerequisites_list_every_required_speckit_skill():

@@ -118,13 +118,14 @@ def refused(result: Result) -> tuple:
 def batch(number: int = 1, attempt_id: int = 1, **changes) -> dict:
     record = {"id": number, "attempt": attempt_id, "started_at": T0, "ended_at": T1, "remaining_percent": 62.0, "cap": 5,
               "head": "a" * 40, "branch": SPEC, "tasks_hash": "sha256:" + "0" * 64,
-              "tasks": [{"id": "T004", "model": "haiku", "files": ["src/a.py"], "result": "done"}], "warnings": []}
+              "tasks": [{"id": "T004", "model": "haiku", "files": ["src/a.py"], "result": "done", "code": None}],
+              "warnings": []}
     record.update(changes)
     return record
 
 
 def records(*batches: dict, runs=()) -> dict:
-    return {"tool": "sdd-drive", "schema": 1, "runs": list(runs), "batches": list(batches)}
+    return {"tool": "sdd-drive", "schema": 2, "runs": list(runs), "batches": list(batches)}
 
 
 def write_batches(root: Path, data) -> None:
@@ -134,7 +135,7 @@ def write_batches(root: Path, data) -> None:
 
 def open_batch(number: int = 1, attempt_id: int = 1) -> dict:
     return batch(number, attempt_id, ended_at=None,
-                 tasks=[{"id": "T004", "model": "haiku", "files": ["src/a.py"], "result": None}])
+                 tasks=[{"id": "T004", "model": "haiku", "files": ["src/a.py"], "result": None, "code": None}])
 
 
 # ======================================================== T005 batches.json, paths, [P]
@@ -150,13 +151,13 @@ def test_batches_round_trip_and_missing_file_is_empty(m, tmp_path):
     assert b"\r" not in batches_file(root).read_bytes()
 
 
-TASK = {"id": "T004", "model": "haiku", "files": ["src/a.py"], "result": "done"}
+TASK = {"id": "T004", "model": "haiku", "files": ["src/a.py"], "result": "done", "code": None}
 OTHER = dict(TASK, id="T005", files=["src/b.py"])
 
 
 @pytest.mark.parametrize("data,path", [
     (dict(records(), tool="other"), "tool"),
-    (dict(records(), schema=2), "schema"),
+    (dict(records(), schema=3), "schema"),
     (dict(records(), extra=1), "(top level)"),
     ([], "(top level)"),
     (records(batch(2), batch(2)), "batches[1].id"),
@@ -171,6 +172,8 @@ OTHER = dict(TASK, id="T005", files=["src/b.py"])
     (records(batch(warnings=["odd"])), "batches[0].warnings"),
     (records(batch(tasks=[TASK, dict(OTHER, id="T004")])), "batches[0].tasks[1].id"),
     (records(batch(tasks=[TASK, dict(OTHER, files=["SRC"])])), "batches[0].tasks[1].files"),
+    (records(batch(tasks=[dict(TASK, files=[]), OTHER])), "batches[0].tasks[0].files"),
+    (records(batch(tasks=[dict(TASK, code="odd")])), "batches[0].tasks[0].code"),
     (records(batch(tasks=[dict(TASK, model="fable")])), "batches[0].tasks[0].model"),
     (records(batch(tasks=[dict(TASK, files=["../x"])])), "batches[0].tasks[0].files[0]"),
     (records(batch(tasks=[dict(TASK, files=[SECRET_VALUE])])), "batches[0].tasks[0].files[0]"),
@@ -325,7 +328,7 @@ def test_batch_start_output_and_record(m, tmp_path, monkeypatch):
     assert (record["attempt"], record["head"], record["branch"], record["ended_at"], record["warnings"]) == (
         1, head_of(root), SPEC, None, [])
     assert record["tasks_hash"] == m.tasks_hash(root, SPEC)
-    assert record["tasks"] == [dict(t, result=None) for t in data["launch"]]
+    assert record["tasks"] == [dict(t, result=None, code=None) for t in data["launch"]]
     assert git_run(root, "status", "--porcelain").strip() == ""
 
 

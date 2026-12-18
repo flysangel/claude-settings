@@ -21,6 +21,8 @@ spec 確認之後，由子 session 依編號一份一份地把每份 spec 做完
 - 同時部署 `sdd-grill`：腳本載入它的 Spec Kit 狀態判定與機密樣式。
 - 只需要 Claude Code 本身與 `uv`：子 session 是腳本以 `claude -p` 啟動的無頭 session，腳本 `scripts/sdd_drive.py`
   以 `uv run` 執行、只用 Python 標準函式庫。不使用 Orca 或其他協調工具。
+- 選用：要讓 implement 的機械性工作改由其他模型執行時，才需要同時部署 `sdd-models`，並安裝 `agy` 或 `copilot`
+  （由你自行登入）。三者都沒有時，全部由 Claude 執行，行為與以前相同。
 
 ## 什麼算「完成」
 
@@ -81,20 +83,50 @@ spec 確認之後，由子 session 依編號一份一份地把每份 spec 做完
 
 - 每份 spec 在名稱等於其資料夾名稱的分支上進行；分支不存在時從目前的 HEAD 建立，所以後一份疊在前一份之上。
   分支已存在且分岔時停止，不合併、不重設。
-- commit 由子 session 進行；本 skill 與主 session 都不 commit、不 push。全部完成後請你自己 push，並確認兩個平台的 CI
+- commit 由子 session 進行；主 session 不 commit、不 push。implement 交給其他模型時，勾選與 commit 由腳本的 driver 進行
+  （見「使用其他模型」）。本 skill 一律不 push；全部完成後請你自己 push，並確認兩個平台的 CI
   與 tasks.md 的 Notes 中需要你親自做的項目。
 - 不是 git repository 時仍可執行，但無法依版本紀錄判斷變更，子 session 也不會 commit。
+
+## 使用其他模型
+
+implement 中**機械性**的任務（任務已寫明要改的檔案與結果，並沿用專案既有的做法），可以改由 `agy` 或 `copilot` 的模型執行，
+以節省 Claude 的用量。
+
+- **設定**：執行 `/sdd-models`，挑選模型並排定順序；依順序使用，排在前面的先用。沒有設定時全部由 Claude 執行。
+- **何時使用**：只有 implement 中機械性的工作。需要新設計或無法確定時用 Claude（`opus`）；plan、tasks、對照檢查與其他階段一律由 Claude 做。
+  該 spec 已有失敗紀錄時也不使用其他模型。
+- **由 driver 協調**：每個任務各啟動一個其他工具的行程，執行過程不開 Claude 的 implement 子 session。
+  腳本不採信模型的說法：以檔案是否真的改變或測試是否通過判定，之後仍由腳本執行測試、Claude 做對照檢查。
+- **平行與上限**：標 `[P]` 且改不同檔案的任務可同時執行；不確定要改哪些檔案時，會先請同一個模型列出檔案，無效的任務單獨執行。
+  上限依該工具自己的 5 小時用量，規則同上表：`agy` 查得到，`copilot` 查不到用量，所以一律 2 個。
+- **換手**：模型不能用（找不到工具、沒登入、額度用完、逾時沒有開始等）時，不算失敗，改用下一個模型，全部都不能用時由 Claude 接手；
+  已勾選的任務不重做。
+- **做失敗**：任何任務失敗或違規時，同批其他任務做完並保留，流程停止，不換手。未完成的變更放在註明未完成的 commit；
+  下一次 `/sdd-drive` 由 Claude 接手修復，測試不通過時也一樣。
+- **commit 與勾選**：由 driver 進行，其他工具不得勾選、commit 或 push。訊息格式如
+  `chore(<spec 資料夾>): complete T004, T005 with <tool>`，未完成的是 `chore(<spec 資料夾>): unfinished work of T006`。
+- **push**：以 git 設定在啟動工具時阻擋 push，結束後再檢查遠端分支有沒有變動；這不是沙箱，刻意繞過仍有可能。
+- **排除專案**：程式碼不能外傳的專案，請執行 `/sdd-models exclude`。每一批開始前都會重新檢查設定與排除，執行途中被排除時，
+  不再啟動其他模型，由 Claude 接手。
+- **程式碼會傳給廠商**：使用其他模型，會把專案的程式碼傳給該工具的廠商。
+- **設定無效**：設定檔無效、衝突或無法讀取時，流程停止並請你執行 `/sdd-models`，不修改設定檔、不開子 session，也不算失敗。
+- **時限**：啟動後 10 分鐘內沒有開始且檔案沒有改變就終止（算不能用）；每個任務最多 60 分鐘，超過算失敗；列檔案最多 15 分鐘。
 
 ## 模型的選擇
 
 每次開子 session 前，主 session 依該步驟與該 spec 的規模選模型，並寫一句理由：plan 預設 `opus`、tasks 預設 `sonnet`、
-implement 依工作性質（機械性的修改用 `sonnet`，需要新設計或先前失敗時用 `opus`）、對照檢查預設 `opus`；
-不預設使用最強的模型，同一次流程也不會每個子 session 都用最強的模型。接續時沿用原本的模型。
+implement 依工作性質（機械性的修改且允許時交給設定中的其他模型，Claude 的 `sonnet` 只是接手用；需要新設計或先前失敗時用 `opus`）、
+對照檢查預設 `opus`；不預設使用最強的模型，同一次流程也不會每個子 session 都用最強的模型。接續時沿用原本的模型。
+回報會寫出每次嘗試使用的工具與模型。
 
 ## 紀錄
 
 - 位置：專案的 `.specify/sdd-drive/`（`state.json`、`batches.json`、`lock`，以及一份固定內容的 `.gitignore`），不入庫。
   `state.json` 是每次嘗試的結果、測試紀錄、失敗次數、可接續的 session 與既有的基準清單；`batches.json` 是平行執行的每一批；子 session 的完整輸出不保存，機密值會被取代。
+- 版本：紀錄現為 schema 2（新增每次嘗試的工具與換手、每個任務的代碼）。讀到舊的紀錄時，下一次寫入會自動升級，失敗次數與基準不會遺失；
+  升級後舊版的 sdd-drive 讀不了，不支援降版。
+- `worker/` 資料夾（其他工具的工作說明與回報）只在其他模型執行期間存在，每次嘗試結束時刪除。
 - 要重設紀錄時請說「清除紀錄」，由腳本的 `clear` 處理；**不要手動刪除這個資料夾**：手動刪除會讓下一次執行重新認定既有的基準，
   可能把本 skill 做過的 spec 誤當成不需要檢查。`clear` 之後沒有任何 spec 是既有的基準，已完成的 spec 會各再測試與對照檢查一次。
 - 本 skill 不讀取、不修改 `.specify/sdd-drive-state.json`（另一個工具的檔案）與 `.specify/.gitignore`。

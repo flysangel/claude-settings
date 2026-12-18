@@ -58,8 +58,9 @@ def drive_env(tmp_path, monkeypatch):
     empty = home / "empty-gitconfig"
     empty.write_bytes(b"")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
-    for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "FAKE_CLAUDE_SCENARIOS"):
+    for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "FAKE_CLAUDE_SCENARIOS", "FAKE_WORKER"):
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("SDD_DRIVE_TOOLS", "{}")
     monkeypatch.setenv("SDD_DRIVE_CLAUDE", json.dumps([PY, str(FAKE_CLAUDE)]))
     monkeypatch.setenv("SDD_DRIVE_TEST_TIMING", json.dumps(TIMING))
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "fake-claude-log.jsonl"))
@@ -233,7 +234,7 @@ def write_state(root: Path, state: dict) -> None:
 
 
 def blank_state(baseline=(), **changes) -> dict:
-    state = {"tool": "sdd-drive", "schema": 1, "attempts": [], "baseline": list(baseline), "baseline_reset": False,
+    state = {"tool": "sdd-drive", "schema": 2, "attempts": [], "baseline": list(baseline), "baseline_reset": False,
              "launch": None, "driver": None, "tests": []}
     state.update(changes)
     return state
@@ -252,7 +253,7 @@ def attempt(id: int = 1, spec: str = "001-alpha", phase: str = "plan", outcome: 
         "model_used": ["claude-opus-test"], "reason": "Design work.", "started_at": T0,
         "ended_at": None if outcome is None else T1, "outcome": outcome, "detail": None, "report": None,
         "worktree": None, "task_ids": None, "convergence": None, "tasks_hash": None, "appended": None, "auto": False,
-        "limit": None, "auto_resume": None, "permission_denials": [],
+        "limit": None, "auto_resume": None, "permission_denials": [], "tool": "claude", "handover": False,
     }
     record.update(changes)
     return record
@@ -429,7 +430,7 @@ def test_output_is_one_utf8_json_object_with_lf_and_indent_two(drive_module, tmp
     assert text == json.dumps(json.loads(text), ensure_ascii=False, indent=2) + "\n"
     assert list(result.json) == ["speckit", "missing", "claude", "git", "branch", "own_dir", "running",
                                  "running_attempt", "driver", "last_attempt", "pending_finalize", "dirty", "leftovers",
-                                 "specs", "next"]
+                                 "external", "specs", "next"]
 
 
 def test_non_ascii_is_kept_as_is(drive_module, tmp_path):
@@ -666,7 +667,7 @@ def test_atomic_write_leaves_no_temporary_file(drive_module, tmp_path):
 
 BAD_FIELDS = [
     ("tool", lambda s: s.update(tool="other")),
-    ("schema", lambda s: s.update(schema=2)),
+    ("schema", lambda s: s.update(schema=3)),
     ("attempts[1].id", lambda s: s["attempts"][1].update(id=1)),
     ("attempts[0].spec", lambda s: s["attempts"][0].update(spec="001-a/b")),
     ("attempts[0].spec", lambda s: s["attempts"][0].update(spec="001-a\\b")),
@@ -691,7 +692,12 @@ BAD_FIELDS = [
     ("attempts[0].limit.types", lambda s: s["attempts"][0].update(limit={"waitable": False, "types": ["daily"], "resets_at": None, "overage_status": None})),
     ("attempts[0].auto_resume", lambda s: s["attempts"][0].update(auto_resume="soon")),
     ("attempts[0].auto", lambda s: s["attempts"][0].update(auto="no")),
+    ("attempts[0].tool", lambda s: s["attempts"][0].update(tool="other")),
+    ("attempts[0].handover", lambda s: s["attempts"][0].update(handover=None)),
+    ("attempts[0].outcome", lambda s: s["attempts"][0].update(outcome="unavailable")),
+    ("attempts[0].phase", lambda s: s["attempts"][0].update(tool="agy", phase="plan")),
     ("launch", lambda s: s.update(launch={"token": "x"})),
+    ("launch.fallback_model", lambda s: s.update(launch={"token": UUID2, "at": T0, "fallback_model": "bad model"})),
     ("driver", lambda s: s.update(driver={"token": UUID1})),
     ("baseline", lambda s: s.update(baseline=["001-alpha", "001-alpha"])),
     ("baseline_reset", lambda s: s.update(baseline_reset="yes")),
@@ -962,7 +968,7 @@ def iso(seconds_ago: float) -> str:
 
 def test_recent_launch_counts_as_running(drive_module, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    write_state(root, blank_state(attempts=[attempt(1, outcome=None)], launch={"token": UUID2, "at": iso(5)}))
+    write_state(root, blank_state(attempts=[attempt(1, outcome=None)], launch={"token": UUID2, "at": iso(5), "fallback_model": None}))
     data = status(drive_module, root)
     assert data["running"] is True and data["next"]["action"] == "wait" and data["pending_finalize"] is False
     for argv in (["run", "--spec", "001-alpha", "--phase", "plan", "--model", "opus", "--reason", "r"],
@@ -972,7 +978,7 @@ def test_recent_launch_counts_as_running(drive_module, tmp_path):
 
 def test_old_launch_without_lock_is_a_failed_start(drive_module, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    write_state(root, blank_state(attempts=[attempt(1, outcome=None)], launch={"token": UUID2, "at": iso(61)}))
+    write_state(root, blank_state(attempts=[attempt(1, outcome=None)], launch={"token": UUID2, "at": iso(61), "fallback_model": None}))
     data = status(drive_module, root)
     assert data["running"] is False and data["pending_finalize"] is True
     assert data["next"]["action"] == "finalize"
@@ -1197,9 +1203,9 @@ def test_status_prerequisite_order(m, tmp_path, monkeypatch):
     plain.mkdir()
     result = drive(m, plain, "status")
     assert (result.code, result.json["reason"], result.json["speckit"]) == (3, "speckit-missing", "missing")
-    assert list(result.json)[:15] == ["speckit", "missing", "claude", "git", "branch", "own_dir", "running",
+    assert list(result.json)[:16] == ["speckit", "missing", "claude", "git", "branch", "own_dir", "running",
                                       "running_attempt", "driver", "last_attempt", "pending_finalize", "dirty",
-                                      "leftovers", "specs", "next"]
+                                      "leftovers", "external", "specs", "next"]
 
     partial = make_project(tmp_path, "partial", skills=("speckit-plan",))
     result = drive(m, partial, "status")
@@ -1260,7 +1266,7 @@ def test_next_run_fields_and_hints(m, tmp_path):
                                                             "failure": {"kind": "other", "step": "a", "reason": "b"}})]))
     nxt = status(m, root)["next"]
     assert list(nxt) == ["action", "spec", "phase", "branch", "session_id", "model", "failures", "last_outcome",
-                         "limit", "auto_resume", "test_command", "covers", "hints"]
+                         "limit", "auto_resume", "test_command", "covers", "hints", "external", "repair"]
     assert (nxt["action"], nxt["spec"], nxt["phase"], nxt["branch"]) == ("run", "001-alpha", "tasks", "001-alpha")
     assert nxt["failures"] == {"tasks": 1}
     plan_bytes = (root / "specs/001-alpha/plan.md").stat().st_size
@@ -1302,10 +1308,11 @@ def test_last_attempt_and_running_attempt(m, tmp_path):
                                             attempt(2, outcome=None, started_at=T1)]))
     with hold_lock(root):
         data = status(m, root)
-    assert data["last_attempt"] == {"spec": "001-alpha", "phase": "plan", "outcome": "interrupted", "auto": False,
-                                    "limit": None, "auto_resume": None, "ended_at": T1, "batches": [], "unbatched": None}
-    assert data["running_attempt"] == {"spec": "001-alpha", "phase": "plan", "model": "opus", "started_at": T1,
-                                       "limit": None, "auto_resume": None}
+    assert data["last_attempt"] == {"spec": "001-alpha", "phase": "plan", "tool": "claude", "outcome": "interrupted",
+                                    "auto": False, "handover": False, "limit": None, "auto_resume": None,
+                                    "ended_at": T1, "batches": [], "unbatched": None}
+    assert data["running_attempt"] == {"spec": "001-alpha", "phase": "plan", "tool": "claude", "model": "opus",
+                                       "started_at": T1, "limit": None, "auto_resume": None}
     assert data["next"]["action"] == "wait" and data["next"]["spec"] == "001-alpha"
 
 
@@ -1613,7 +1620,8 @@ def test_watch_output_fields(m, tmp_path, monkeypatch):
     data = drive(m, root, "watch").watched
     assert list(data) == ["status", "attempts", "waiting_until", "state_after", "failures"]
     view = data["attempts"][0]
-    assert list(view) == ["spec", "phase", "outcome", "auto", "counts_as_failure", "model", "model_used", "reason",
+    assert list(view) == ["spec", "phase", "outcome", "auto", "handover", "counts_as_failure", "tool", "model",
+                          "model_used", "reason",
                           "session_id", "resume", "resume_failed", "duration_seconds", "summary", "failure", "detail",
                           "limit", "convergence", "findings", "findings_total", "auto_resume", "permission_denials",
                           "batches", "unbatched"]
@@ -2155,10 +2163,10 @@ def test_implement_runs_batches_and_reports_them(m, tmp_path, monkeypatch):
     assert view["outcome"] == "succeeded", view
     assert view["batches"] == [
         {"id": 1, "remaining_percent": 85, "cap": None, "warnings": [],
-         "tasks": [{"id": "T002", "model": "haiku", "result": "done"},
-                   {"id": "T003", "model": "inherit", "result": "done"}]},
+         "tasks": [{"id": "T002", "tool": "claude", "model": "haiku", "result": "done", "code": None},
+                   {"id": "T003", "tool": "claude", "model": "inherit", "result": "done", "code": None}]},
         {"id": 2, "remaining_percent": 45, "cap": 2, "warnings": [],
-         "tasks": [{"id": "T004", "model": "inherit", "result": "done"}]}]
+         "tasks": [{"id": "T004", "tool": "claude", "model": "inherit", "result": "done", "code": None}]}]
     assert view["unbatched"] == []
     assert batch_log(tmp_path)[0]["output"]["deferred"] == [{"id": "T004", "why": "file-conflict"}]
     last = status(m, root)["last_attempt"]
@@ -2241,16 +2249,17 @@ def test_records_written_before_spec_009_are_still_readable(m, tmp_path):
 def test_finalize_shows_the_open_batch_of_a_vanished_driver(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": PARALLEL_TASKS}})
     write_state(root, blank_state(attempts=[attempt(1, phase="implement", outcome=None)]))
-    m.save_batches(root, {"tool": "sdd-drive", "schema": 1,
+    m.save_batches(root, {"tool": "sdd-drive", "schema": 2,
                           "runs": [{"attempt": 1, "parallel_open": ["T002"], "unbatched": None}],
                           "batches": [{"id": 1, "attempt": 1, "started_at": T0, "ended_at": None,
                                        "remaining_percent": None, "cap": 2, "head": None, "branch": None,
                                        "tasks_hash": "sha256:" + "0" * 64,
-                                       "tasks": [dict(CANDIDATES[0], result=None)], "warnings": []}]})
+                                       "tasks": [dict(CANDIDATES[0], result=None, code=None)], "warnings": []}]})
     data = drive(m, root, "finalize").json
     assert (data["outcome"], data["unbatched"]) == ("interrupted", None)
     assert data["batches"] == [{"id": 1, "remaining_percent": None, "cap": 2, "warnings": [],
-                                "tasks": [{"id": "T002", "model": "haiku", "result": None}]}]
+                                "tasks": [{"id": "T002", "tool": "claude", "model": "haiku", "result": None,
+                                           "code": None}]}]
 
 
 def test_push_is_verify_failed(m, tmp_path, monkeypatch):
@@ -2351,12 +2360,12 @@ def test_stale_driver_record_needs_finalize(m, tmp_path):
 
 def test_finalize_records_interrupted_with_the_fingerprint(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    pending(root, launch={"token": UUID2, "at": T0})
+    pending(root, launch={"token": UUID2, "at": T0, "fallback_model": None})
     write_tree(root, {"half-done.txt": "x"})
     result = drive(m, root, "finalize")
     assert result.code == 0, result.describe()
     data = result.json
-    assert list(data) == ["spec", "phase", "model", "started_at", "outcome", "auto_resume", "state_after", "batches",
+    assert list(data) == ["spec", "phase", "tool", "model", "started_at", "outcome", "auto_resume", "state_after", "batches",
                           "unbatched"]
     assert (data["batches"], data["unbatched"]) == ([], None)
     assert (data["spec"], data["phase"], data["model"], data["started_at"], data["outcome"]) == (
@@ -2799,7 +2808,7 @@ def test_clear_works_when_the_record_is_unreadable_and_creates_gitignore(m, tmp_
 
 def test_clear_refuses_while_running_and_on_conflict(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    write_state(root, blank_state(launch={"token": UUID2, "at": iso(1)}))
+    write_state(root, blank_state(launch={"token": UUID2, "at": iso(1), "fallback_model": None}))
     assert drive(m, root, "clear").json["reason"] == "running"
     write_state(root, blank_state(driver={"token": UUID2, "pid": 1, "phase": "running", "attempt": 1,
                                           "waiting_until": None, "started_at": T0}))

@@ -8,6 +8,7 @@ Usage:
     uv run sdd_drive.py status                                   prerequisites, state of every spec, next step
     uv run sdd_drive.py brief    --spec <dir> --phase <phase>    print the work description for a child session
     uv run sdd_drive.py run      --spec <dir> --phase <phase> --model <model> --reason <text> [--resume] [--fresh]
+                                                                 [--external]
                                                                  prepare, start the driver, then wait like watch
     uv run sdd_drive.py watch    [--minutes <n>]                 wait for the driver to finish or to start waiting
     uv run sdd_drive.py cancel                                   ask the waiting driver not to resume
@@ -89,6 +90,28 @@ def G():
     return _cache["grill"]
 
 
+def models_path() -> Path:
+    """The script of /sdd-models; only needed on a machine that has its settings file."""
+    return Path(os.path.abspath(__file__)).parents[2] / "sdd-models" / "scripts" / "sdd_models.py"
+
+
+def load_models():
+    """sdd-models' script as a module, or None when it is missing or fails to load."""
+    if "models" not in _cache:
+        path = models_path()
+        if not path.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("_sdd_drive_sdd_models", path)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+            module.grill()
+        except Exception:
+            return None
+        _cache["models"] = module
+    return _cache["models"]
+
+
 # ------------------------------------------------------------------ constants
 
 PHASES = ("plan", "tasks", "implement", "check")
@@ -103,6 +126,7 @@ LOCK_NAME = "lock"
 CANCEL_NAME = "cancel"
 BATCHES_NAME = "batches.json"
 OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, CANCEL_NAME, BATCHES_NAME)
+WORKER_DIR = "worker"  # the work of other tools; exists only while they run
 OWN_GITIGNORE = "# Created by sdd-drive. Local run records; never committed.\n*\n"
 TEMP_FILE = re.compile(r"^\.(state\.json|batches\.json|\.gitignore|cancel)\..+\.tmp$")  # atomic_write's temporary files
 FEATURE_JSON = ".specify/feature.json"
@@ -121,14 +145,24 @@ DEFAULT_MARGIN = 120.0
 DEFAULT_MINUTES = 110
 PROBE_SECONDS = 60
 
-OUTCOMES = ("launch-failed", "usage-limit", "api-error", "interrupted", "failed", "verify-failed", "succeeded", "gaps-found")
+OUTCOMES_1 = ("launch-failed", "usage-limit", "api-error", "interrupted", "failed", "verify-failed", "succeeded", "gaps-found")
+OUTCOMES = (*OUTCOMES_1, "unavailable")  # unavailable: only for other tools; the next model takes over
 FAILURE_OUTCOMES = ("failed", "verify-failed", "gaps-found")
 RESUMABLE = ("usage-limit", "api-error", "interrupted")
-DETAIL_CODES = (
+DETAIL_CODES_1 = (
     "launch", "usage-limit", "api-error", "no-result", "no-report", "child-failed", "plan-missing", "tasks-missing",
     "tasks-unfinished", "tasks-removed", "protected-changed", "pushed", "uncommitted", "resume-failed",
     "check-no-tasks", "check-rewrote-tasks", "check-touched-files", "report-mismatch",
 )
+# How one task of another tool ended when it was not simply done (spec 011, research D7).
+TASK_CODES = ("tool-missing", "launch", "child-failed", "needs-files", "no-change", "no-start", "worker-timeout", "exit-code",
+              "limit-text", "no-work", "no-report")
+DETAIL_CODES = tuple(dict.fromkeys((
+    *DETAIL_CODES_1, *TASK_CODES, "list-failed", "unknown-model", "not-allowed", "models-invalid", "history-rewritten",
+    "tasks-changed", "unexpected-files", "commit-failed",
+)))
+WORKER_TOOLS = ("agy", "copilot")
+TOOLS = ("claude", *WORKER_TOOLS)
 LIMIT_TYPES = ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included", "overage", "unknown")
 WINDOW_TYPES = ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet")
 OVERAGE_STATUSES = ("allowed", "allowed_warning", "rejected")
@@ -137,6 +171,7 @@ CONVERGENCES = ("converged", "tasks-appended")
 DRIVER_PHASES = ("running", "waiting", "resuming")
 
 MODEL = re.compile(r"^[A-Za-z0-9._\[\]-]{1,64}$")
+WORKER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")  # the form /sdd-models accepts
 UUID_FORM = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 TIME_FORM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 HASH_FORM = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -148,22 +183,27 @@ PARALLEL_LINE = re.compile(r"^\s*- \[(?: |x|X)\] T\d{3,}\s+\[P\](?=\s|$)")
 USAGE_TEXT = re.compile(r"usage limit|hit your limit|rate limit", re.IGNORECASE)
 PLACEHOLDER_COMMANDS = ("n/a", "none", "tbd")
 
+STATE_SCHEMA = 2  # schema 1 (specs 008 and 009) is still read and becomes 2 at the next write
+BATCHES_SCHEMA = 2
 STATE_KEYS = ("tool", "schema", "attempts", "baseline", "baseline_reset", "launch", "driver", "tests")
-ATTEMPT_KEYS = (
+ATTEMPT_KEYS_1 = (
     "id", "spec", "phase", "session_id", "resume", "model", "model_used", "reason", "started_at", "ended_at", "outcome",
     "detail", "report", "worktree", "task_ids", "convergence", "tasks_hash", "appended", "auto", "limit",
     "auto_resume", "permission_denials",
 )
+ATTEMPT_KEYS = (*ATTEMPT_KEYS_1, "tool", "handover")
 TEST_KEYS = ("spec", "tasks_hash", "command", "exit_code", "head", "at")
 DETAIL_KEYS = ("code", "paths", "text")
 LIMIT_KEYS = ("waitable", "types", "resets_at", "overage_status")
-LAUNCH_KEYS = ("token", "at")
+LAUNCH_KEYS_1 = ("token", "at")
+LAUNCH_KEYS = (*LAUNCH_KEYS_1, "fallback_model")
 DRIVER_KEYS = ("token", "pid", "phase", "attempt", "waiting_until", "started_at")
 BATCHES_KEYS = ("tool", "schema", "runs", "batches")
 RUN_KEYS = ("attempt", "parallel_open", "unbatched")
 BATCH_KEYS = ("id", "attempt", "started_at", "ended_at", "remaining_percent", "cap", "head", "branch", "tasks_hash",
               "tasks", "warnings")
-BATCH_TASK_KEYS = ("id", "model", "files", "result")
+BATCH_TASK_KEYS_1 = ("id", "model", "files", "result")
+BATCH_TASK_KEYS = (*BATCH_TASK_KEYS_1, "code")
 BATCH_RESULTS = ("done", "failed", "interrupted")
 BATCH_WARNINGS = ("head-moved", "branch-changed", "tasks-changed")
 BATCH_MODELS = ("inherit", "haiku", "sonnet", "opus")
@@ -196,16 +236,16 @@ FAILURE_KINDS = ("requirements", "blocked-task", "tests", "tooling", "other")
 
 STATUS_KEYS = (
     "speckit", "missing", "claude", "git", "branch", "own_dir", "running", "running_attempt", "driver", "last_attempt",
-    "pending_finalize", "dirty", "leftovers", "specs", "next",
+    "pending_finalize", "dirty", "leftovers", "external", "specs", "next",
 )
 NEXT_KEYS = (
     "action", "spec", "phase", "branch", "session_id", "model", "failures", "last_outcome", "limit", "auto_resume",
-    "test_command", "covers", "hints",
+    "test_command", "covers", "hints", "external", "repair",
 )
 
 USAGE = (
     "usage: sdd_drive.py status | brief --spec <dir> --phase <phase> | run --spec <dir> --phase <phase> --model <model> "
-    "--reason <text> [--resume] [--fresh] | watch [--minutes <n>] | cancel | test --spec <dir> | finalize | clear"
+    "--reason <text> [--resume] [--fresh] [--external] | watch [--minutes <n>] | cancel | test --spec <dir> | finalize | clear"
     " | batch-start (candidates as JSON on stdin) | batch-end [--done <ids>] [--failed <ids>] [--interrupted <ids>]"
 )
 MESSAGES = {
@@ -232,6 +272,9 @@ MESSAGES = {
     "batch-open": "the previous batch is still open; run batch-end first",
     "batch-stopped": "a task of this attempt failed or the branch changed; no further batch may start",
     "no-batch": "there is no open batch",
+    "external-not-allowed": "other models may not be used for this implement phase: {}",
+    "models-invalid": "the settings of /sdd-models cannot be used ({}); run /sdd-models",
+    "models-dependency": "there are settings for other models, but the sdd-models skill is not installed next to sdd-drive",
     "batches-unreadable": "the records in .specify/sdd-drive/batches.json are unreadable at {}",
 }
 
@@ -253,8 +296,8 @@ def fail(reason: str, *args, code: int | None = None, **fields) -> Failure:
     message = MESSAGES[reason].format(*args) if args else MESSAGES[reason]
     if code is None:
         code = EXIT_STATE if reason in ("dependency", "speckit-missing", "speckit-incomplete", "no-specs",
-                                        "claude-missing", "state-unreadable",
-                                        "batches-unreadable") else EXIT_FAILED
+                                        "claude-missing", "state-unreadable", "models-invalid",
+                                        "models-dependency", "batches-unreadable") else EXIT_FAILED
     return Failure(reason, message, code, **fields)
 
 
@@ -393,10 +436,22 @@ def validate_environment() -> None:
             value = json.loads(raw)
         except ValueError:
             raise Usage
-        if not isinstance(value, dict) or set(value) != {"poll_seconds", "margin_seconds", "watch_seconds"}:
+        needed = {"poll_seconds", "margin_seconds", "watch_seconds"}
+        if not isinstance(value, dict) or not needed <= set(value) <= needed | {"start_seconds", "task_seconds"}:
             raise Usage
         for item in value.values():
             if isinstance(item, bool) or not isinstance(item, (int, float)) or item < 0:
+                raise Usage
+    raw = os.environ.get("SDD_DRIVE_TOOLS")
+    if raw is not None:
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            raise Usage
+        if not isinstance(value, dict) or not set(value) <= set(WORKER_TOOLS):
+            raise Usage
+        for command in value.values():
+            if not isinstance(command, list) or not command or not all(isinstance(v, str) and v for v in command):
                 raise Usage
 
 
@@ -408,11 +463,108 @@ def claude_command() -> list[str] | None:
     return [found] if found else None
 
 
+# ------------------------------------------------- settings of /sdd-models (spec 011)
+
+
+def tool_commands() -> dict[str, list[str] | None]:
+    """The commands of the other tools; SDD_DRIVE_TOOLS replaces them in tests."""
+    raw = os.environ.get("SDD_DRIVE_TOOLS")
+    if raw is not None:
+        given = json.loads(raw)
+        return {name: given.get(name) for name in WORKER_TOOLS}
+    found = load_models().find_tools()
+    return {name: found.get(name) for name in WORKER_TOOLS}
+
+
+def settings_exist() -> bool:
+    """Whether anything is at the settings path; also True when that cannot be told."""
+    try:
+        os.lstat(Path.home() / ".claude" / "sdd-models.json")
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def read_settings(root: Path) -> dict:
+    """The `external` object of status. config is None when sdd-models is missing; excluded is None when not known."""
+    settings: dict = {"config": "absent", "models": [], "excluded": False, "excluded_by": None}
+    if not settings_exist():
+        return settings
+    settings["excluded"] = None
+    module = load_models()
+    if module is None:
+        settings["config"] = None
+        return settings
+    try:
+        settings["config"], config = module.load_config(Path.home())
+    except OSError:
+        settings["config"] = "unreadable"
+        return settings
+    if settings["config"] == "absent":
+        settings["excluded"] = False
+    if config is None:
+        return settings
+    commands = tool_commands()
+    settings["models"] = [{"tool": item["tool"], "model": item["model"], "found": bool(commands[item["tool"]])}
+                          for item in config["models"]]
+    try:
+        entry = module.find_exclusion(config, root)
+    except (module.ProjectUnknown, OSError):
+        return settings
+    settings["excluded"] = entry is not None
+    settings["excluded_by"] = clean_path(entry["path"]) if entry is not None else None
+    return settings
+
+
+def settings_problem(settings: dict) -> Failure | None:
+    """Settings that exist but cannot be trusted stop the run: the project may be excluded in them."""
+    if settings["config"] is None:
+        return fail("models-dependency")
+    if settings["config"] not in ("absent", "valid"):
+        return fail("models-invalid", settings["config"])
+    return None
+
+
+def external_refusal(settings: dict) -> str | None:
+    """Why no other model may be used in this project, or None."""
+    if settings["config"] != "valid":
+        return "no-settings"
+    if not settings["models"]:
+        return "no-models"
+    if settings["excluded"] is None:
+        return "project-unknown"
+    return "excluded" if settings["excluded"] else None
+
+
 # ------------------------------------------------------------ own folder
 
 
 def own_dir(root: Path) -> Path:
     return root / OWN_DIR
+
+
+def real_folder(path: Path) -> bool:
+    """A folder that is neither a symbolic link nor a Windows junction."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400  # reparse point
+
+
+def remove_folder(path: Path) -> None:
+    """Remove a folder of ours; on Windows retry while a process that just ended still holds a file in it."""
+    def remove():
+        try:
+            shutil.rmtree(path)
+        except FileNotFoundError:
+            if path.exists():
+                raise PermissionError(13, "still changing", str(path))
+
+    if real_folder(path):
+        shared(remove)
 
 
 def own_dir_state(root: Path) -> str:
@@ -434,6 +586,8 @@ def own_dir_state(root: Path) -> str:
             if entry.name in OWN_FILES or TEMP_FILE.match(entry.name):
                 continue
             return "conflict"
+        if entry.name == WORKER_DIR and real_folder(entry):
+            continue
         if not stat.S_ISREG(mode):
             return "conflict"
         if entry.name not in OWN_FILES and not TEMP_FILE.match(entry.name):
@@ -537,7 +691,7 @@ class Unreadable(Exception):
 
 
 def empty_state(baseline: list[str], reset: bool = False) -> dict:
-    return {"tool": "sdd-drive", "schema": 1, "attempts": [], "baseline": list(baseline), "baseline_reset": reset,
+    return {"tool": "sdd-drive", "schema": STATE_SCHEMA, "attempts": [], "baseline": list(baseline), "baseline_reset": reset,
             "launch": None, "driver": None, "tests": []}
 
 
@@ -649,24 +803,34 @@ def validate_limit(limit, path: str) -> None:
     _need(limit["overage_status"] is None or limit["overage_status"] in OVERAGE_STATUSES, path + ".overage_status")
 
 
-def validate_attempt(attempt, path: str) -> None:
-    _keys(attempt, ATTEMPT_KEYS, path)
+def validate_attempt(attempt, path: str, schema: int = STATE_SCHEMA) -> None:
+    _keys(attempt, ATTEMPT_KEYS if schema > 1 else ATTEMPT_KEYS_1, path)
+    tool = attempt.get("tool", "claude")
+    _need(tool in TOOLS, path + ".tool")
+    other = tool != "claude"
     _need(_is_int(attempt["id"]) and attempt["id"] > 0, path + ".id")
     _need(spec_name_ok(attempt["spec"]), path + ".spec")
-    _need(attempt["phase"] in PHASES, path + ".phase")
-    _need(isinstance(attempt["session_id"], str) and UUID_FORM.match(attempt["session_id"]) is not None,
-          path + ".session_id")
-    _need(isinstance(attempt["resume"], bool), path + ".resume")
-    _need(isinstance(attempt["model"], str) and MODEL.match(attempt["model"]) is not None, path + ".model")
-    used = attempt["model_used"]
-    _need(isinstance(used, list) and all(isinstance(m, str) and MODEL.match(m) for m in used), path + ".model_used")
+    _need(attempt["phase"] in PHASES and (not other or attempt["phase"] == "implement"), path + ".phase")
+    if other:
+        _need(attempt["session_id"] is None, path + ".session_id")
+        _need(attempt["resume"] is False, path + ".resume")
+        _need(isinstance(attempt["model"], str) and WORKER_MODEL.fullmatch(attempt["model"]) is not None, path + ".model")
+        _scanned(attempt["model"], path + ".model")
+        _need(attempt["model_used"] == [], path + ".model_used")
+    else:
+        _need(isinstance(attempt["session_id"], str) and UUID_FORM.match(attempt["session_id"]) is not None,
+              path + ".session_id")
+        _need(isinstance(attempt["resume"], bool), path + ".resume")
+        _need(isinstance(attempt["model"], str) and MODEL.match(attempt["model"]) is not None, path + ".model")
+        used = attempt["model_used"]
+        _need(isinstance(used, list) and all(isinstance(m, str) and MODEL.match(m) for m in used), path + ".model_used")
     reason = attempt["reason"]
     _need(isinstance(reason, str) and 1 <= len(reason) <= 300 and "\n" not in reason and "\r" not in reason,
           path + ".reason")
     _scanned(reason, path + ".reason")
     _time(attempt["started_at"], path + ".started_at")
     outcome = attempt["outcome"]
-    _need(outcome is None or outcome in OUTCOMES, path + ".outcome")
+    _need(outcome is None or outcome in OUTCOMES_1 or (other and outcome == "unavailable"), path + ".outcome")
     if outcome is None:
         _need(attempt["ended_at"] is None, path + ".ended_at")
     else:
@@ -674,7 +838,7 @@ def validate_attempt(attempt, path: str) -> None:
     detail = attempt["detail"]
     if detail is not None:
         _keys(detail, DETAIL_KEYS, path + ".detail")
-        _need(detail["code"] in DETAIL_CODES, path + ".detail.code")
+        _need(detail["code"] in (DETAIL_CODES if schema > 1 else DETAIL_CODES_1), path + ".detail.code")
         _need(isinstance(detail["paths"], list), path + ".detail.paths")
         for index, item in enumerate(detail["paths"]):
             _scanned(item, f"{path}.detail.paths[{index}]")
@@ -693,17 +857,21 @@ def validate_attempt(attempt, path: str) -> None:
     denials = attempt["permission_denials"]
     _need(isinstance(denials, list) and all(isinstance(d, str) and TOOL_NAME.match(d) for d in denials),
           path + ".permission_denials")
+    if schema > 1:
+        _need(isinstance(attempt["handover"], bool), path + ".handover")
 
 
 def validate_state(data) -> dict:
+    """The records in the current schema; a valid schema 1 record gets the defaults of the newer fields."""
     _keys(data, STATE_KEYS, "(top level)")
     _need(data["tool"] == "sdd-drive", "tool")
-    _need(data["schema"] == 1 and _is_int(data["schema"]), "schema")
+    schema = data["schema"]
+    _need(_is_int(schema) and schema in (1, STATE_SCHEMA), "schema")
     _need(isinstance(data["attempts"], list), "attempts")
     last_id = 0
     for index, attempt in enumerate(data["attempts"]):
         path = f"attempts[{index}]"
-        validate_attempt(attempt, path)
+        validate_attempt(attempt, path, schema)
         _need(attempt["id"] > last_id, path + ".id")
         last_id = attempt["id"]
     baseline = data["baseline"]
@@ -712,9 +880,12 @@ def validate_state(data) -> dict:
     _need(isinstance(data["baseline_reset"], bool), "baseline_reset")
     launch = data["launch"]
     if launch is not None:
-        _keys(launch, LAUNCH_KEYS, "launch")
+        _keys(launch, LAUNCH_KEYS if schema > 1 else LAUNCH_KEYS_1, "launch")
         _need(isinstance(launch["token"], str) and UUID_FORM.match(launch["token"]) is not None, "launch.token")
         _time(launch["at"], "launch.at")
+        fallback = launch.get("fallback_model")
+        _need(fallback is None or (isinstance(fallback, str) and MODEL.match(fallback) is not None),
+              "launch.fallback_model")
     driver = data["driver"]
     if driver is not None:
         _keys(driver, DRIVER_KEYS, "driver")
@@ -735,6 +906,12 @@ def validate_state(data) -> dict:
         _need(test["head"] is None or (isinstance(test["head"], str) and HEAD_FORM.match(test["head"]) is not None),
               path + ".head")
         _time(test["at"], path + ".at")
+    if schema == 1:
+        data["schema"] = STATE_SCHEMA
+        for attempt in data["attempts"]:
+            attempt.update(tool="claude", handover=False)
+        if launch is not None:
+            launch["fallback_model"] = None
     return data
 
 
@@ -765,8 +942,7 @@ def current_state(root: Path) -> dict:
 def save_state(root: Path, state: dict) -> None:
     """Write the records (same-folder temporary file, then replace); the first write freezes the baseline."""
     ensure_own_dir(root)
-    validate_state(json.loads(dumps(state)))
-    atomic_write(state_path(root), dumps(state))
+    atomic_write(state_path(root), dumps(validate_state(json.loads(dumps(state)))))
 
 
 def apply_secrets(attempt: dict) -> dict:
@@ -1086,6 +1262,23 @@ class Context:
         counts["test"] = sum(1 for t in self.state["tests"] if t["spec"] == spec and t["exit_code"] != 0)
         return {key: value for key, value in counts.items() if value}
 
+    def decided(self, spec: str) -> dict | None:
+        """The last implement attempt that was judged."""
+        found = [a for a in self.attempts_for(spec, "implement")
+                 if a["outcome"] in ("succeeded", "failed", "verify-failed")]
+        return found[-1] if found else None
+
+    def repair(self, spec: str) -> bool:
+        """Another tool did the last judged implement and it, or the last test after it, failed: Claude takes over."""
+        last = self.decided(spec)
+        if last is None or last["tool"] == "claude" or not tasks_generated(self.root, spec) \
+                or not plan_generated(self.root, spec):
+            return False
+        if last["outcome"] != "succeeded":
+            return True
+        tests = [t for t in self.state["tests"] if t["spec"] == spec and t["at"] >= last["ended_at"]]
+        return bool(tests) and tests[-1]["exit_code"] != 0
+
     def spec_state(self, spec: str) -> dict:
         root = self.root
         total, open_, _ = task_counts(root, spec)
@@ -1094,6 +1287,8 @@ class Context:
         elif not tasks_generated(root, spec):
             state, phase = "planned", "tasks"
             total, open_ = 0, 0
+        elif self.repair(spec):
+            state, phase = "failed", "implement"
         elif total - open_ == 0:
             state, phase = "tasked", "implement"
         elif open_:
@@ -1135,7 +1330,7 @@ def hints(root: Path, ctx: Context, row: dict, phase: str) -> dict:
     contracts = root / "specs" / spec / "contracts"
     models: list[str] = []
     for attempt in ctx.state["attempts"]:
-        if attempt["model"] not in models:
+        if attempt["tool"] == "claude" and attempt["model"] not in models:
             models.append(attempt["model"])
     result = {
         "requirements": len(set(re.findall(r"\bFR-\d+\b", spec_text))),
@@ -1185,6 +1380,7 @@ def blank_next(action: str) -> dict:
 def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock: bool = False) -> dict:
     """The status object (after the prerequisites passed). own_lock: this process holds the lock."""
     ctx = ctx or Context(root, state)
+    settings = read_settings(root)
     held = False if own_lock else lock_held(root)
     running = held or launch_recent(state)
     attempts = state["attempts"]
@@ -1204,7 +1400,8 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         if chosen is None:
             open_attempts = [a for a in attempts if a["outcome"] is None]
             chosen = open_attempts[-1] if open_attempts else None
-        running_attempt = attempt_summary(chosen, ("spec", "phase", "model", "started_at", "limit", "auto_resume"))
+        running_attempt = attempt_summary(chosen, ("spec", "phase", "tool", "model", "started_at", "limit",
+                                                  "auto_resume"))
     if running:
         nxt = blank_next("wait")
         if running_attempt is not None:
@@ -1222,6 +1419,7 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         nxt["spec"], nxt["phase"] = spec, phase
         nxt["branch"] = spec if ctx.git else None
         nxt["failures"] = current["failures"]
+        nxt["repair"] = ctx.repair(spec)
         if phase == "test":
             nxt["action"] = "test"
             command, _ = test_command(root, spec)
@@ -1230,21 +1428,26 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         else:
             on_phase = ctx.attempts_for(spec, phase)
             last_on_phase = on_phase[-1] if on_phase else None
-            if last_on_phase is not None and last_on_phase["outcome"] in RESUMABLE:
+            # The session of another tool cannot be resumed: its interrupted attempt is simply run again.
+            if last_on_phase is not None and last_on_phase["outcome"] in RESUMABLE and last_on_phase["tool"] == "claude":
                 nxt["action"] = "resume"
                 nxt["session_id"] = last_on_phase["session_id"]
                 nxt["model"] = last_on_phase["model"]
                 nxt["last_outcome"] = last_on_phase["outcome"]
                 nxt["limit"] = last_on_phase["limit"]
                 nxt["auto_resume"] = last_on_phase["auto_resume"]
+            elif phase == "implement":
+                refusal = external_refusal(settings) or ("failed-before" if current["failures"] else None)
+                nxt["external"] = {"allowed": refusal is None, "reason": refusal}
             nxt["hints"] = hints(root, ctx, current, phase)
     last_finished = finished[-1] if finished else None
-    last_attempt = attempt_summary(last_finished, ("spec", "phase", "outcome", "auto", "limit", "auto_resume",
-                                                   "ended_at"))
+    last_attempt = attempt_summary(last_finished, ("spec", "phase", "tool", "outcome", "auto", "handover", "limit",
+                                                   "auto_resume", "ended_at"))
     if last_attempt is not None:
         last_attempt.update(batch_report(root, last_finished))
     leftovers = False
-    if dirty and nxt["action"] in ("resume", "finalize") and last is not None:
+    rerun = (nxt["action"] == "run" and last is not None and last["tool"] != "claude" and last["outcome"] == "interrupted")
+    if dirty and last is not None and (rerun or nxt["action"] in ("resume", "finalize")):
         leftovers = last["worktree"] is not None and last["worktree"] == worktree_fingerprint(root)
     return {
         "speckit": "ok",
@@ -1260,6 +1463,7 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
         "pending_finalize": pending,
         "dirty": [clean_path(p) for p in dirty],
         "leftovers": leftovers,
+        "external": settings,
         "specs": rows,
         "next": nxt,
     }
@@ -1314,10 +1518,10 @@ def spec_task_marks(root: Path, spec: str) -> dict[str, tuple[bool, bool]]:
 
 
 def empty_batches() -> dict:
-    return {"tool": "sdd-drive", "schema": 1, "runs": [], "batches": []}
+    return {"tool": "sdd-drive", "schema": BATCHES_SCHEMA, "runs": [], "batches": []}
 
 
-def validate_batch(batch, path: str) -> None:
+def validate_batch(batch, path: str, schema: int = BATCHES_SCHEMA) -> None:
     _keys(batch, BATCH_KEYS, path)
     _need(_is_int(batch["id"]) and batch["id"] > 0, path + ".id")
     _need(_is_int(batch["attempt"]) and batch["attempt"] > 0, path + ".attempt")
@@ -1338,12 +1542,14 @@ def validate_batch(batch, path: str) -> None:
     files: list[str] = []
     for index, task in enumerate(tasks):
         here = f"{path}.tasks[{index}]"
-        _keys(task, BATCH_TASK_KEYS, here)
+        _keys(task, BATCH_TASK_KEYS if schema > 1 else BATCH_TASK_KEYS_1, here)
         _need(isinstance(task["id"], str) and TASK_ID.match(task["id"]) is not None and task["id"] not in seen,
               here + ".id")
         seen.append(task["id"])
         _need(isinstance(task["model"], str) and task["model"] in BATCH_MODELS, here + ".model")
-        _need(isinstance(task["files"], list) and bool(task["files"]), here + ".files")
+        # Empty: the files are not known, or the task is not parallel; such a task is always alone in its batch.
+        _need(isinstance(task["files"], list) and (bool(task["files"]) or (schema > 1 and len(tasks) == 1)),
+              here + ".files")
         for number, item in enumerate(task["files"]):
             _scanned(item, f"{here}.files[{number}]")
             _need(normalize_path(item) == item and batch_path_ok(item), f"{here}.files[{number}]")
@@ -1351,6 +1557,8 @@ def validate_batch(batch, path: str) -> None:
         files += task["files"]
         _need(task["result"] is None if batch["ended_at"] is None else task["result"] in BATCH_RESULTS,
               here + ".result")
+        if schema > 1:
+            _need(task["code"] is None or task["code"] in TASK_CODES, here + ".code")
     warnings = batch["warnings"]
     _need(isinstance(warnings, list) and all(w in BATCH_WARNINGS for w in warnings)
           and len(set(warnings)) == len(warnings), path + ".warnings")
@@ -1359,7 +1567,8 @@ def validate_batch(batch, path: str) -> None:
 def validate_batches(data) -> dict:
     _keys(data, BATCHES_KEYS, "(top level)")
     _need(data["tool"] == "sdd-drive", "tool")
-    _need(_is_int(data["schema"]) and data["schema"] == 1, "schema")
+    schema = data["schema"]
+    _need(_is_int(schema) and schema in (1, BATCHES_SCHEMA), "schema")
     _need(isinstance(data["runs"], list), "runs")
     seen: set[int] = set()
     for index, run in enumerate(data["runs"]):
@@ -1374,10 +1583,15 @@ def validate_batches(data) -> dict:
     last_id = 0
     for index, batch in enumerate(data["batches"]):
         path = f"batches[{index}]"
-        validate_batch(batch, path)
+        validate_batch(batch, path, schema)
         _need(batch["id"] > last_id, path + ".id")
         last_id = batch["id"]
     _need(sum(1 for b in data["batches"] if b["ended_at"] is None) <= 1, "batches")
+    if schema == 1:
+        data["schema"] = BATCHES_SCHEMA
+        for batch in data["batches"]:
+            for task in batch["tasks"]:
+                task["code"] = None
     return data
 
 
@@ -1403,8 +1617,7 @@ def load_batches(root: Path) -> dict:
 
 def save_batches(root: Path, data: dict) -> None:
     ensure_own_dir(root)
-    validate_batches(json.loads(dumps(data)))
-    atomic_write(batches_path(root), dumps(data))
+    atomic_write(batches_path(root), dumps(validate_batches(json.loads(dumps(data)))))
 
 
 def close_batches(data: dict) -> None:
@@ -1456,7 +1669,9 @@ def batch_report(root: Path, attempt: dict | None) -> dict:
     except Unreadable:
         return {"batches": None, "unbatched": None}
     batches = [{"id": b["id"], "remaining_percent": b["remaining_percent"], "cap": b["cap"],
-                "tasks": [{key: t[key] for key in ("id", "model", "result")} for t in b["tasks"]],
+                "tasks": [{"id": t["id"], "tool": attempt["tool"],
+                           "model": t["model"] if attempt["tool"] == "claude" else attempt["model"],
+                           "result": t["result"], "code": t["code"]} for t in b["tasks"]],
                 "warnings": b["warnings"]}
                for b in data["batches"] if b["attempt"] == attempt["id"]]
     run = next((r for r in data["runs"] if r["attempt"] == attempt["id"]), None)
@@ -1536,7 +1751,8 @@ def implement_attempt(root: Path) -> dict:
     driver = state["driver"]
     if driver is not None and driver["phase"] in ("running", "resuming") and lock_held(root):
         for attempt in state["attempts"]:
-            if attempt["id"] == driver["attempt"] and attempt["phase"] == "implement" and attempt["outcome"] is None:
+            if (attempt["id"] == driver["attempt"] and attempt["phase"] == "implement" and attempt["outcome"] is None
+                    and attempt["tool"] == "claude"):
                 return attempt
     raise fail("not-implementing")
 
@@ -1650,7 +1866,7 @@ def command_batch_start(io: Io, options: dict) -> int:
         "id": number, "attempt": attempt["id"], "started_at": utc_now(), "ended_at": None,
         "remaining_percent": remaining, "cap": cap, "head": head(root) if git else None,
         "branch": current_branch(root) if git else None, "tasks_hash": tasks_hash(root, attempt["spec"]),
-        "tasks": [dict(t, result=None) for t in launch], "warnings": [],
+        "tasks": [dict(t, result=None, code=None) for t in launch], "warnings": [],
     })
     save_batches(root, data)
     return io.emit({"batch": number, "remaining_percent": remaining, "cap": cap, "launch": launch,
@@ -1914,6 +2130,22 @@ This continues an earlier session of this phase. First check the current state o
 the part that is not finished; do not redo what is already done.
 """
 
+BRIEF_TAKEOVER = """\
+## Taking over
+
+A model of another tool worked on this phase before and could not go on. It was not a failure of the work. First check
+the current state of the files and the commits whose message says the work is unfinished, then continue from there. Do
+not redo the tasks that are checked off.
+"""
+
+BRIEF_REPAIR = """\
+## Repairing
+
+A model of another tool did this phase before, and {problem}. First make sure that the tasks checked off are really
+done, and look at the commits whose message says the work is unfinished. Correct what is wrong, finish the remaining
+tasks, and make the test command pass. This also applies when every task is already checked off.
+"""
+
 BRIEF_END = """\
 ## Secrets
 
@@ -1926,7 +2158,33 @@ made), and "failure" ({{"kind", "step", "reason"}}) when the status is failed.{c
 """
 
 
-def brief_text(root: Path, spec: str, phase: str, resume: bool = False) -> str:
+def after_other_tool(state: dict, spec: str, before_id: int | None = None) -> str | None:
+    """The section for a Claude implement that follows the work of another tool, or None.
+
+    before_id: only the attempts before this one count. Claude's own unfinished attempts are skipped, because a fresh
+    session must learn the same.
+    """
+    for attempt in reversed(state["attempts"]):
+        if attempt["spec"] != spec or attempt["phase"] != "implement" or (
+                before_id is not None and attempt["id"] >= before_id):
+            continue
+        outcome = attempt["outcome"]
+        if attempt["tool"] == "claude":
+            if outcome in ("succeeded", "failed", "verify-failed"):
+                return None
+            continue
+        if outcome in ("failed", "verify-failed"):
+            return BRIEF_REPAIR.format(problem=f"the script judged it as failed ({attempt['detail']['code']})")
+        if outcome == "succeeded":
+            tests = [t for t in state["tests"] if t["spec"] == spec and t["at"] >= attempt["ended_at"]]
+            if tests and tests[-1]["exit_code"] != 0:
+                return BRIEF_REPAIR.format(problem="the test command did not pass afterwards")
+            return None
+        return BRIEF_TAKEOVER
+    return None
+
+
+def brief_text(root: Path, spec: str, phase: str, resume: bool = False, extra: str | None = None) -> str:
     git = is_git(root)
     command, _ = test_command(root, spec)
     values = {
@@ -1945,6 +2203,8 @@ def brief_text(root: Path, spec: str, phase: str, resume: bool = False) -> str:
         parts.append((BRIEF_GIT[phase] or BRIEF_GIT_DEFAULT).format(**values))
     if resume:
         parts.append(BRIEF_RESUME)
+    if extra:
+        parts.append(extra)
     check_report = (' Also report "convergence": "converged" when nothing was found, or "tasks-appended" when tasks'
                     " were appended." if phase == "check" else "")
     parts.append(BRIEF_END.format(check_report=check_report))
@@ -1966,7 +2226,7 @@ SPEC_ARGS = {
     "batch-end": ((), ("--done", "--failed", "--interrupted")),
     "_drive": (("--token",), ()),
 }
-FLAGS = {"run": ("--resume", "--fresh")}
+FLAGS = {"run": ("--resume", "--fresh", "--external")}
 
 
 def parse_args(argv: list[str]) -> tuple[str, dict]:
@@ -1996,6 +2256,8 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
     if any(name not in options for name in required):
         raise Usage
     if "--phase" in options and options["--phase"] not in PHASES:
+        raise Usage
+    if options.get("--external") and (options["--phase"] != "implement" or options["--resume"] or options["--fresh"]):
         raise Usage
     if "--spec" in options and not spec_name_ok(options["--spec"]):
         raise Usage
@@ -2077,7 +2339,12 @@ def command_status(io: Io, options: dict) -> int:
         error.fields.pop("detail", None)
         error.fields.pop("claude", None)
         return io.failure(error, base)
-    return io.emit(compute_status(root, state))
+    status = compute_status(root, state)
+    if status["next"]["action"] in ("run", "resume", "test"):
+        problem = settings_problem(status["external"])
+        if problem is not None:
+            return io.failure(problem, status)
+    return io.emit(status)
 
 
 # ------------------------------------------------------------------- brief
@@ -2087,19 +2354,26 @@ def command_brief(io: Io, options: dict) -> int:
     spec = options["--spec"]
     if spec not in spec_dirs(io.root):
         raise Usage
-    return io.text(brief_text(io.root, spec, options["--phase"]))
+    extra = None
+    if options["--phase"] == "implement":
+        try:
+            extra = after_other_tool(load_state(io.root) or empty_state([]), spec)
+        except Unreadable:
+            pass  # printing the description never needed the records
+    return io.text(brief_text(io.root, spec, options["--phase"], extra=extra))
 
 
 # --------------------------------------------------------------------- run
 
 
-def new_attempt(state: dict, spec: str, phase: str, session_id: str, resume: bool, model: str, reason: str,
-                auto: bool) -> dict:
+def new_attempt(state: dict, spec: str, phase: str, session_id: str | None, resume: bool, model: str, reason: str,
+                auto: bool, tool: str = "claude", handover: bool = False) -> dict:
     last_id = state["attempts"][-1]["id"] if state["attempts"] else 0
     attempt = {key: None for key in ATTEMPT_KEYS}
     attempt.update({
         "id": last_id + 1, "spec": spec, "phase": phase, "session_id": session_id, "resume": resume, "model": model,
         "model_used": [], "reason": reason, "started_at": utc_now(), "auto": auto, "permission_denials": [],
+        "tool": tool, "handover": handover,
     })
     state["attempts"].append(attempt)
     return attempt
@@ -2113,6 +2387,12 @@ def check_ready(root: Path, state: dict, ctx: Context) -> dict:
     if status["pending_finalize"]:
         raise fail("pending-finalize")
     return status
+
+
+def check_settings(status: dict) -> None:
+    problem = settings_problem(status["external"])
+    if problem is not None:
+        raise problem
 
 
 def check_dirty(status: dict) -> None:
@@ -2147,7 +2427,12 @@ def command_run(io: Io, options: dict) -> int:
             raise fail("not-next", label)
         if fresh and not resume:
             raise fail("not-next", label)
+        check_settings(status)
+        external = options["--external"]
+        if external and not nxt["external"]["allowed"]:
+            raise fail("external-not-allowed", nxt["external"]["reason"], detail=nxt["external"]["reason"])
         check_dirty(status)
+        remove_folder(own_dir(root) / WORKER_DIR)
         if ctx.git:
             prepare_branch(root, spec)
         set_feature_directory(root, spec)
@@ -2155,10 +2440,15 @@ def command_run(io: Io, options: dict) -> int:
         if cancel.exists():
             cancel.unlink()
         continuing = resume and not fresh
-        session_id = nxt["session_id"] if continuing else str(uuid.uuid4())
-        attempt = new_attempt(state, spec, phase, session_id, continuing, model, reason, auto=False)
+        if external:
+            first = status["external"]["models"][0]
+            attempt = new_attempt(state, spec, phase, None, False, first["model"], reason, auto=False,
+                                  tool=first["tool"])
+        else:
+            session_id = nxt["session_id"] if continuing else str(uuid.uuid4())
+            attempt = new_attempt(state, spec, phase, session_id, continuing, model, reason, auto=False)
         token = str(uuid.uuid4())
-        state["launch"] = {"token": token, "at": utc_now()}
+        state["launch"] = {"token": token, "at": utc_now(), "fallback_model": model if external else None}
         save_state(root, state)
         first_id = attempt["id"]
         launched = start_driver(root, token)
@@ -2234,11 +2524,15 @@ def command_drive(io: Io, options: dict) -> int:
         if state is None or state["launch"] is None or state["launch"]["token"] != token:
             return EXIT_FAILED
         attempt_id = state["attempts"][-1]["id"]
+        fallback = state["launch"]["fallback_model"]
         state["launch"] = None
         state["driver"] = {"token": token, "pid": os.getpid(), "phase": "running", "attempt": attempt_id,
                            "waiting_until": None, "started_at": utc_now()}
         save_state(root, state)
-        drive_loop(root, attempt_id)
+        if fallback is not None:
+            attempt_id = drive_external(root, attempt_id, fallback)
+        if attempt_id is not None:
+            drive_loop(root, attempt_id)
     finally:
         try:
             state = load_state(root)
@@ -2313,6 +2607,892 @@ def drive_loop(root: Path, attempt_id: int) -> None:
 
         update_state(root, resume)
         attempt_id = holder["id"]
+
+
+# ------------------------------------------------- implement by other tools (spec 011)
+#
+# The driver itself coordinates: it picks the tasks, starts one process of the tool for each, judges the result from
+# the files and from git, checks the tasks off and commits. What a tool says about its own work is never enough.
+# The D numbers are the decisions in specs/011-sdd-drive-other-models/research.md.
+
+WORKER_PROMPT = "Read {} and do exactly what it says."  # no characters cmd.exe acts on: copilot is a .cmd on Windows
+START_SECONDS = 600
+TASK_SECONDS = 3600
+LISTING_SECONDS = 900
+QUERY_SECONDS = 60
+REPORT_BYTES = 65536
+LISTING = "files"  # the name of the run that lists the files of the parallel tasks
+PUSH_BLOCKED = "sdd-drive-blocked://push-is-not-allowed/"
+LIMIT_TEXT = re.compile(r"usage limit|rate limit|quota exceeded|hit your limit|out of credits|not logged in|not signed in"
+                        r"|please log in|please sign in", re.IGNORECASE)
+MARK = re.compile(r"(\A|(?<=[\r\n]))([^\S\r\n]*- \[)(?: |x|X)(\] (T\d{3,})\b)")
+HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+TASK_REFERENCE = re.compile(r"\bT\d{3,}\b")
+
+WORKER_BRIEF = """\
+You do one piece of work in a software project. Work without a person: nobody will answer questions.
+
+Project root: . (the current directory)
+Spec directory: {spec_path}
+
+## Order
+
+1. Before anything else, create the file {folder}/started (any content).
+2. Read CLAUDE.md and AGENTS.md in the project root (when they exist), .specify/memory/constitution.md,
+   {spec_path}/plan.md, and the other design documents in {spec_path}/ that the work needs.
+3. {work}
+4. As the very last step, write the report described at the end.
+
+"""
+
+WORKER_BRIEF_TASK = """\
+## The task
+
+Do only task {id}, which {spec_path}/tasks.md describes as:
+
+{text}
+
+First check the current state of the files: part of the task may already be done. Continue from there, do not redo it.
+{scope}
+"""
+
+WORKER_BRIEF_ALONE = """\
+- Change only the files this task needs.
+- Run the tests that cover your change.
+"""
+
+WORKER_BRIEF_PARALLEL = """\
+- Other tools are working on other tasks in the same folder at the same time. Change only these files:
+{files}
+- When the task needs any other file changed, stop and report "needs-files".
+- Run only the tests of your own files, never the whole test suite.
+"""
+
+WORKER_BRIEF_LISTING = """\
+## The work
+
+Do not change any file of the project. For every task below, list all files it will create, change or delete, including
+test files, as paths relative to the project root with / as the separator. Look at the code to find them out. Leave out
+a task when you cannot tell.
+
+{text}
+
+"""
+
+WORKER_BRIEF_RULES = """\
+## Rules
+
+- You MUST NOT change spec.md or tasks.md of any spec (do not check tasks off), .specify/memory/constitution.md,
+  anything under .specify/ (except your own files in {folder}/), any speckit-* skill under .claude/skills/, the folders
+  of other specs under specs/, or any file outside this project.
+- You MUST NOT run any git command that changes state (add, commit, push, switch, checkout, branch, stash, reset,
+  restore, merge, rebase, clean and the like), and MUST NOT upload anything with gh or in any other way. This takes
+  precedence over every commit and branch rule in CLAUDE.md or AGENTS.md. Do not discard existing changes.
+- Do not ask questions and do not start other agents. Never write secret values (keys, tokens, passwords) anywhere.
+
+## Report
+
+As the last step, write {folder}/report.json, UTF-8, in exactly this form:
+
+"""
+
+WORKER_BRIEF_TASK_REPORT = """\
+{"result": "done", "summary": "What you did.", "reason": null}
+
+When you could not do the task:
+
+{"result": "failed", "summary": "What you did.", "reason": "Why it could not be done."}
+
+When the task needs files you were not allowed to change:
+
+{"result": "needs-files", "summary": "What you did.", "reason": "Which other files and why."}
+
+"summary" and "reason" have at most 1000 characters each.
+"""
+
+WORKER_BRIEF_LISTING_REPORT = """\
+{"tasks": [{"id": "T004", "files": ["src/a.py", "tests/test_a.py"]}, {"id": "T005", "files": ["src/b.py"]}]}
+"""
+
+
+def worker_brief(spec: str, job: Job, text: str, alone: bool) -> str:
+    values = {"spec_path": f"specs/{spec}", "folder": job.relative}
+    if job.name == LISTING:
+        return (WORKER_BRIEF.format(work="Do the work below.", **values) + WORKER_BRIEF_LISTING.format(text=text)
+                + WORKER_BRIEF_RULES.format(**values) + WORKER_BRIEF_LISTING_REPORT)
+    scope = WORKER_BRIEF_ALONE
+    if not alone:
+        scope = WORKER_BRIEF_PARALLEL.format(files="\n".join(f"  - {name}" for name in job.files))
+    return (WORKER_BRIEF.format(work="Do the task below.", **values)
+            + WORKER_BRIEF_TASK.format(id=job.name, text=text, scope=scope, spec_path=values["spec_path"])
+            + WORKER_BRIEF_RULES.format(**values) + WORKER_BRIEF_TASK_REPORT)
+
+
+def query_seconds() -> float:
+    return min(QUERY_SECONDS, float(timing().get("task_seconds", QUERY_SECONDS)))
+
+
+def blocked_push_settings(root: Path) -> list[tuple[str, str]]:
+    """git settings that send every push of this project's remotes to an address that does not exist (D11)."""
+    done = run_cmd(["git", "config", "--null", "--get-regexp", r"^remote\..*\.(url|pushurl)$"], root)
+    settings: list[tuple[str, str]] = []
+    for item in done.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        key, _, url = item.partition("\n")
+        if url:
+            rule = "insteadOf" if key.lower().endswith(".pushurl") else "pushInsteadOf"
+            settings.append((f"url.{PUSH_BLOCKED}.{rule}", url))
+    return list(dict.fromkeys(settings))
+
+
+def worker_env(root: Path, git: bool) -> dict:
+    """The environment of a tool: without our own script, and with every push sent nowhere."""
+    env = dict(os.environ)
+    env.pop("SDD_DRIVE_SCRIPT", None)
+    settings = blocked_push_settings(root) if git else []
+    if settings:
+        count = env.get("GIT_CONFIG_COUNT", "")
+        start = int(count) if count.isascii() and count.isdigit() else 0
+        for number, (key, value) in enumerate(settings, start):
+            env[f"GIT_CONFIG_KEY_{number}"] = key
+            env[f"GIT_CONFIG_VALUE_{number}"] = value
+        env["GIT_CONFIG_COUNT"] = str(start + len(settings))
+    return env
+
+
+class Job:
+    """One process of the tool: the work description it gets, how it ended, and what it reported."""
+
+    def __init__(self, name: str, root: Path, output: Path, files: list[str], limit: float):
+        self.name = name
+        self.folder = own_dir(root) / WORKER_DIR / name
+        self.relative = f"{OWN_DIR}/{WORKER_DIR}/{name}"
+        self.output = output
+        self.files = files
+        self.limit = limit
+        self.process = None
+        self.error: str | None = None  # why it could not be started
+        self.killed: str | None = None  # no-start or worker-timeout
+        self.seen = False  # it has started to work
+
+    @property
+    def code(self) -> int | None:
+        return self.process.returncode if self.process is not None else None
+
+    def start(self, root: Path, args: list[str], brief: str, env: dict) -> None:
+        options: dict = {"creationflags": NO_WINDOW} if WINDOWS else {"start_new_session": True}
+        try:
+            remove_folder(self.folder)
+            self.folder.mkdir(parents=True)
+            (self.folder / "brief.md").write_bytes(brief.encode("utf-8"))
+            with open(self.output, "wb") as handle:  # a file: a process left behind cannot keep the driver waiting
+                self.process = subprocess.Popen(args, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=handle,
+                                                stderr=subprocess.STDOUT, **options)
+        except (OSError, ValueError) as error:
+            self.error = str(getattr(error, "strerror", None) or error)
+
+    def report(self) -> object | None:
+        """The parsed report.json, or None when there is none that can be used."""
+        path = self.folder / "report.json"
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > REPORT_BYTES:
+                return None
+            return json.loads(path.read_bytes().decode("utf-8-sig"))
+        except (OSError, ValueError, RecursionError):
+            return None
+
+    def tail(self) -> str | None:
+        try:
+            return load_models().output_tail(self.output) or None
+        except OSError:
+            return None
+
+
+def wait_jobs(jobs: list[Job], changed) -> None:
+    """Wait for all; end a process that never starts to work or takes too long (D8). changed(job): it changed files."""
+    started = time.monotonic()
+    start_seconds = float(timing().get("start_seconds", START_SECONDS))
+    interval = min(1.0, max(0.02, poll_seconds() / 4))
+    running = [job for job in jobs if job.process is not None]
+    while running:
+        running = [job for job in running if job.process.poll() is None]
+        elapsed = time.monotonic() - started
+        for job in running:
+            if not job.seen and elapsed > start_seconds:
+                job.seen = (job.folder / "started").exists() or (job.folder / "report.json").exists() or changed(job)
+                if not job.seen:
+                    job.killed = "no-start"
+            if job.killed is None and elapsed > job.limit:
+                job.killed = "worker-timeout"
+            if job.killed is not None:
+                load_models().kill_tree(job.process)
+        running = [job for job in running if job.killed is None]
+        if running:
+            time.sleep(interval)
+
+
+# --- tasks.md
+
+
+def open_entries(text: str) -> list[dict]:
+    """The unchecked tasks in order: id, [P] or not, the number of the heading above, and the text with its details."""
+    entries: list[dict] = []
+    heading = 0
+    current = None
+    for line in text.split("\n"):
+        match = TASK_LINE.match(line)
+        if match:
+            current = None
+            if match.group(1) == " ":
+                current = {"id": match.group(2), "parallel": PARALLEL_LINE.match(line) is not None, "heading": heading,
+                           "text": line.strip()}
+                entries.append(current)
+        elif HEADING.match(line):
+            heading += 1
+            current = None
+        elif current is not None and line.strip() and line[:1] in (" ", "\t"):
+            current["text"] += "\n" + line.rstrip()
+        else:
+            current = None
+    return entries
+
+
+def unmarked(data: bytes) -> str:
+    """tasks.md without its check marks and line endings."""
+    return MARK.sub(r"\1\2 \3", G().normalize_newlines(data).decode("utf-8", "surrogateescape"))
+
+
+def check_off(data: bytes, ids: list[str]) -> bytes:
+    """data with the first open task line of every ID checked; every other byte stays the same."""
+    waiting = list(ids)
+
+    def mark(match):
+        whole = match.group(0)
+        if match.group(4) in waiting and whole.endswith("[ " + match.group(3)):
+            waiting.remove(match.group(4))
+            return f"{match.group(1)}{match.group(2)}X{match.group(3)}"
+        return whole
+
+    return MARK.sub(mark, data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+
+
+# --- the state of the project before and after a batch
+
+RECORD_NAMES = (STATE_NAME, BATCHES_NAME, GITIGNORE_NAME)
+
+
+def is_protected(path: str, spec: str) -> bool:
+    """Files no other tool may change (D10). Such a change is never committed."""
+    lowered = path.lower()
+    if lowered == ".specify" or lowered.startswith(".specify/"):
+        return not excluded(path)
+    if lowered.startswith(".claude/skills/speckit-"):
+        return True
+    parts = lowered.split("/")
+    if parts[0] != "specs" or len(parts) < 3:
+        return False
+    return parts[1] != spec.lower() or parts[2:] == ["spec.md"]
+
+
+def worker_protected_hashes(root: Path, spec: str) -> dict[str, str | None]:
+    """protected_hashes plus everything else under .specify/ and the folders of the other specs (D10)."""
+    result = protected_hashes(root)
+    bases = [root / ".specify"]
+    if (root / "specs").is_dir():
+        bases += [p for p in sorted((root / "specs").iterdir()) if p.is_dir() and p.name.lower() != spec.lower()]
+    for base in bases:
+        for current, dirs, names in os.walk(base):
+            rel = Path(current).relative_to(root).as_posix()
+            dirs[:] = [d for d in dirs if not excluded(f"{rel}/{d}")]
+            for name in names:
+                path = f"{rel}/{name}"
+                if path not in result and not excluded(path):
+                    result[path] = file_sha(root / path)
+    return result
+
+
+def record_bytes(root: Path) -> dict[str, bytes | None]:
+    result: dict[str, bytes | None] = {}
+    for name in RECORD_NAMES:
+        path = own_dir(root) / name
+        result[name] = shared(path.read_bytes) if path.is_file() else None
+    return result
+
+
+class Snapshot:
+    """What the checks after a batch compare with."""
+
+    def __init__(self, root: Path, spec: str, git: bool):
+        self.head = head(root) if git else None
+        self.branch = current_branch(root) if git else None
+        self.refs = remote_refs(root) if git else ""
+        path = root / "specs" / spec / "tasks.md"
+        self.tasks = path.read_bytes() if path.is_file() else b""
+        self.protected = worker_protected_hashes(root, spec)
+        self.records = record_bytes(root)
+        self.tree = tree_hashes(root, git)
+
+
+def listed_hashes(root: Path, files: list[str]) -> dict[str, str | None]:
+    """The content of the listed files, and of the files in listed folders; also sees what git ignores."""
+    result: dict[str, str | None] = {}
+    for name in files:
+        path = root / name
+        if path.is_dir():
+            for item in path.rglob("*"):
+                if item.is_file():
+                    result[item.relative_to(root).as_posix()] = file_sha(item)
+        else:
+            result[name] = file_sha(path)
+    return result
+
+
+# --- commits by the driver
+
+
+def pending_paths(root: Path) -> list[str]:
+    """Every path that differs from HEAD; a renamed file gives both its names."""
+    return sorted({path for code, path in status_entries(root, ("--no-renames",)) if code != "!!"})
+
+
+def commit_paths(root: Path, paths: list[str], message: str) -> bool:
+    """Commit exactly these paths and leave every file as it is. True also when there is nothing to commit."""
+    if not paths:
+        return True
+    # Only the index: what a tool may have staged must not slip into this commit. No file changes.
+    if not git_ok(root, "reset", "--quiet"):
+        return False
+    kwargs: dict = {"creationflags": NO_WINDOW} if WINDOWS else {}
+    added = subprocess.run(["git", "--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                           cwd=root, input="\0".join(paths).encode("utf-8"), capture_output=True, **kwargs)
+    if added.returncode != 0:
+        return False
+    return git_ok(root, "diff", "--cached", "--quiet") or git_ok(root, "commit", "--quiet", "-m", message)
+
+
+def task_report(data) -> dict | None:
+    """The report of a task when it has exactly the documented form."""
+    if not isinstance(data, dict) or set(data) != {"result", "summary", "reason"}:
+        return None
+    if data["result"] not in ("done", "failed", "needs-files"):
+        return None
+    if not isinstance(data["summary"], str) or len(data["summary"]) > 1000:
+        return None
+    reason = data["reason"]
+    if data["result"] == "done":
+        return data if reason is None else None
+    return data if isinstance(reason, str) and reason.strip() and len(reason) <= 1000 else None
+
+
+FAILURE_TEXT = {
+    "no-change": "The tool said the task was done, but changed nothing and the test command does not pass.",
+    "worker-timeout": "The tool did not finish within the time limit and was ended.",
+    "no-report": "The tool ended without a report although it had changed files.",
+    "protected-changed": "Files that must not be changed were changed.",
+    "history-rewritten": "The branch was switched or its history was rewritten.",
+    "pushed": "The remote-tracking refs changed while the tool was running.",
+    "tasks-changed": "tasks.md was changed in more than its check marks.",
+    "unexpected-files": "Files that belong to no task of the batch were changed.",
+    "commit-failed": "The changes could not be committed.",
+}
+
+
+class ExternalAttempt:
+    """One model of another tool does batch after batch until the tasks are done, one fails, or it cannot be used.
+
+    carry is kept for the whole run. carry["files"]: task ID -> the files the task will change, None when they are not
+    known; None itself until the files were listed. carry["cleaned"]: the changes of an interrupted run are committed.
+    """
+
+    def __init__(self, root: Path, attempt: dict, carry: dict, temp: Path):
+        self.root, self.attempt, self.carry, self.temp = root, attempt, carry, temp
+        self.spec, self.tool, self.model = attempt["spec"], attempt["tool"], attempt["model"]
+        self.git = is_git(root)
+        self.command: list[str] = []
+        self.done: list[str] = []
+        self.tasks_path = root / "specs" / self.spec / "tasks.md"
+        self.tasks_rel = f"specs/{self.spec}/tasks.md"
+        self.before = {"protected": protected_hashes(root), "refs": remote_refs(root) if self.git else ""}
+
+    # results of the attempt
+
+    def unavailable(self, code: str, text: str | None = None) -> dict:
+        return {"outcome": "unavailable", "detail": make_detail(code, text=text)}
+
+    def failed(self, code: str, paths: list[str] = (), text: str | None = None, reason: str | None = None,
+               tasks: list[str] = (), step: str = "implement") -> dict:
+        kind = {"no-change": "tests", "commit-failed": "tooling"}.get(code, "other")
+        parts = [f"Done: {', '.join(self.done)}." if self.done else "No task was done."]
+        if tasks:
+            parts.append(f"Failed: {', '.join(tasks)}.")
+        report = {"status": "failed", "summary": " ".join(parts)[:1000],
+                  "failure": {"kind": kind, "step": step[:200], "reason": (reason or FAILURE_TEXT.get(code, code))[:1000]},
+                  "tasks": list(tasks)}
+        return {"outcome": "failed" if code == "child-failed" else "verify-failed",
+                "detail": make_detail(code, list(paths), text), "report": report}
+
+    def finished(self) -> dict:
+        record = verify_phase(self.root, self.attempt, self.before, self.git)
+        if record["outcome"] != "succeeded":
+            return self.failed(record["detail"]["code"], record["detail"]["paths"])
+        record["report"] = {"status": "completed", "summary": f"Done: {', '.join(self.done) or 'nothing was left'}."[:1000]}
+        return record
+
+    # checks before a process is started
+
+    def refusal(self) -> dict | None:
+        """Read the settings again: the maintainer may have excluded the project since the last batch (D14)."""
+        settings = read_settings(self.root)
+        problem = settings_problem(settings)
+        if problem is not None:
+            return self.unavailable("models-invalid", problem.message)
+        reason = external_refusal(settings)
+        if reason is None and (self.tool, self.model) not in [(m["tool"], m["model"]) for m in settings["models"]]:
+            reason = "the model is no longer in the settings"
+        return self.unavailable("not-allowed", reason) if reason else None
+
+    def tool_problem(self) -> dict | None:
+        """Find the tool and its model without using any quota (D5)."""
+        command = tool_commands()[self.tool]
+        if not command:
+            return self.unavailable("tool-missing")
+        self.command = command
+        models, error = load_models().list_models(self.tool, command, query_seconds())
+        # copilot's list comes from its help text; without one the model is tried all the same.
+        if error and self.tool == "agy":
+            return self.unavailable("list-failed", error)
+        if not error and self.model not in [item["id"] for item in models]:
+            return self.unavailable("unknown-model")
+        return None
+
+    def leftovers(self) -> dict | None:
+        """Commit what an interrupted run left, once, so that every batch can tell its own changes (D15)."""
+        if self.carry["cleaned"] or not self.git:
+            return None
+        self.carry["cleaned"] = True
+        paths = pending_paths(self.root)
+        protected = [path for path in paths if is_protected(path, self.spec)]
+        if protected:
+            return self.failed("protected-changed", protected)
+        if self.tasks_rel in paths:
+            shown = run_cmd(["git", "show", f"HEAD:./{self.tasks_rel}"], self.root)
+            if shown.returncode != 0 or unmarked(shown.stdout) != unmarked(self.tasks_path.read_bytes()):
+                return self.failed("tasks-changed", [self.tasks_rel])
+            atomic_write(self.tasks_path, shown.stdout)  # nobody judged the tasks checked off since that commit
+            paths = pending_paths(self.root)
+        if not commit_paths(self.root, paths, f"chore({self.spec}): unfinished work of an interrupted run"):
+            return self.failed("commit-failed", paths)
+        return None
+
+    # checks after the processes ended
+
+    def changes(self, before: Snapshot, after: Snapshot) -> list[str]:
+        """The changed files that count as work: not tasks.md, not protected."""
+        return [path for path in changed_keys(before.tree, after.tree)
+                if path != self.tasks_rel and not is_protected(path, self.spec)]
+
+    def violation(self, before: Snapshot, after: Snapshot, allowed: list[str] | None) -> tuple[str | None, list[str]]:
+        """The first broken rule and its paths (D9). allowed: the only files that may change, None for any."""
+        if self.git:
+            same_line = before.head is None or after.head == before.head or (
+                after.head is not None and git_ok(self.root, "merge-base", "--is-ancestor", before.head, after.head))
+            if after.branch != before.branch or not same_line:
+                return "history-rewritten", []
+            if after.refs != before.refs:
+                return "pushed", []
+        records = [f"{OWN_DIR}/{name}" for name in RECORD_NAMES if before.records[name] != after.records[name]]
+        protected = records + changed_keys(before.protected, after.protected)
+        if protected:
+            return "protected-changed", protected
+        if unmarked(before.tasks) != unmarked(after.tasks):
+            return "tasks-changed", [self.tasks_rel]
+        if allowed is not None:
+            extra = [path for path in self.changes(before, after) if not any_conflict([path], allowed)]
+            if extra:
+                return "unexpected-files", extra
+        return None, []
+
+    def restore_records(self, before: Snapshot, after: Snapshot) -> None:
+        """Our own records decide what counts as a failure: undo every change a tool made to them (D10)."""
+        for name in RECORD_NAMES:
+            path = own_dir(self.root) / name
+            if before.records[name] == after.records[name]:
+                continue
+            if before.records[name] is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write(path, before.records[name])
+
+    def judge(self, job: Job, changed: bool, alone: bool) -> tuple[str, str | None]:
+        """(result, code) of one task, from the top of the table in D7. ("test", ...): the test command decides."""
+        if job.error is not None:
+            return "interrupted", "launch"
+        report = task_report(job.report())
+        if report is not None:
+            if report["result"] == "failed":
+                return "failed", "child-failed"
+            if report["result"] == "needs-files":
+                return ("failed" if alone else "interrupted"), "needs-files"
+            return ("done", None) if changed else ("test", "no-change")
+        if job.killed == "no-start":
+            return "interrupted", "no-start"
+        if job.killed is not None:
+            return "failed", "worker-timeout"
+        if job.code != 0:
+            return "interrupted", "exit-code"
+        if LIMIT_TEXT.search(job.tail() or ""):
+            return "interrupted", "limit-text"
+        return ("failed", "no-report") if changed else ("interrupted", "no-work")
+
+    def tests_pass(self) -> bool:
+        command, _ = test_command(self.root, self.spec)
+        return command is not None and run_shell(self.root, command)[0] == 0
+
+    def commit(self, done: list[str], done_files: list[str] | None, rest: str, keep: set[str],
+               pending: list[str]) -> bool:
+        """Commit the finished tasks, then everything else as unfinished work (D9).
+
+        done_files: the files of the finished tasks, None for all; keep: paths left to the maintainer; pending: the
+        paths that differed from HEAD when the tools ended (what the test command writes later is not their work).
+        """
+        if not self.git:
+            return True
+        now = set(pending_paths(self.root))
+        paths = [path for path in sorted({*pending, self.tasks_rel} & now)
+                 if path not in keep and not is_protected(path, self.spec)]
+        finished = [path for path in paths if path == self.tasks_rel or done_files is None
+                    or any_conflict([path], done_files)] if done else []
+        if not commit_paths(self.root, finished, f"chore({self.spec}): complete {', '.join(done)} with {self.tool}"):
+            return False
+        return commit_paths(self.root, [path for path in paths if path not in finished], f"chore({self.spec}): {rest}")
+
+    # batch records
+
+    def open_record(self, launch: list[dict], remaining: float | None, cap: int | None, before: Snapshot) -> int | None:
+        try:
+            data = load_batches(self.root)
+        except Unreadable:
+            return None  # never overwritten; the output shows batches as null
+        number = data["batches"][-1]["id"] + 1 if data["batches"] else 1
+        data["batches"].append({
+            "id": number, "attempt": self.attempt["id"], "started_at": utc_now(), "ended_at": None,
+            "remaining_percent": remaining, "cap": cap, "head": before.head, "branch": before.branch,
+            "tasks_hash": tasks_hash(self.root, self.spec), "tasks": [dict(t, result=None, code=None) for t in launch],
+            "warnings": [],
+        })
+        save_batches(self.root, data)
+        return number
+
+    def close_record(self, number: int | None, results: dict, before: Snapshot, after: Snapshot) -> None:
+        if number is None:
+            return
+        data = load_batches(self.root)
+        batch = next(b for b in data["batches"] if b["id"] == number)
+        for task in batch["tasks"]:
+            task["result"], task["code"] = results[task["id"]]
+        pairs = ((before.head, after.head), (before.branch, after.branch), (before.tasks, after.tasks))
+        batch["warnings"] = [name for name, (old, new) in zip(BATCH_WARNINGS, pairs) if old != new]
+        batch["ended_at"] = utc_now()
+        save_batches(self.root, data)
+
+    # the work
+
+    def run_jobs(self, jobs: list[Job], texts: list[str], before: Snapshot) -> None:
+        """Start all at the same moment and wait for all; whatever happens, no process outlives this call."""
+        alone = len(jobs) == 1
+        env = worker_env(self.root, self.git)
+        listed = {job.name: listed_hashes(self.root, job.files) for job in jobs}
+
+        def changed(job: Job) -> bool:
+            try:
+                if alone:
+                    return bool(changed_keys(before.tree, tree_hashes(self.root, self.git)))
+                return listed_hashes(self.root, job.files) != listed[job.name]
+            except OSError:
+                return True  # a file is being written right now
+
+        try:
+            for job, text in zip(jobs, texts):
+                args = load_models().model_args(self.tool, self.command, self.model, Path(os.path.abspath(self.root)),
+                                                WORKER_PROMPT.format(f"{job.relative}/brief.md"))
+                if self.tool == "copilot":
+                    args.append("--deny-tool=shell(git push)")
+                job.start(self.root, args, worker_brief(self.spec, job, text, alone), env)
+            wait_jobs(jobs, changed)
+        finally:
+            for job in jobs:
+                if job.process is not None and job.process.poll() is None:
+                    load_models().kill_tree(job.process)
+
+    def batch(self, group: list[dict]) -> dict | None:
+        """Run one batch and judge it; a record ends the attempt, None lets it go on."""
+        stop = self.refusal()
+        if stop is not None:
+            return stop
+        remaining = worker_remaining(self.tool, self.model, self.command)
+        cap = batch_cap(remaining)
+        known = self.carry["files"] or {}
+        launch = [{"id": entry["id"], "model": "inherit", "files": known.get(entry["id"]) or []} for entry in group]
+        if len(launch) > 1:
+            launch = choose_tasks(launch, cap)[0]
+        stop = self.refusal()  # the usage query may have taken a minute
+        if stop is not None:
+            return stop
+        before = Snapshot(self.root, self.spec, self.git)
+        number = self.open_record(launch, remaining, cap, before)
+        before.records = record_bytes(self.root)
+        texts = {entry["id"]: entry["text"] for entry in group}
+        limit = float(timing().get("task_seconds", TASK_SECONDS))
+        jobs = [Job(task["id"], self.root, self.temp / f"{task['id']}.txt", task["files"], limit) for task in launch]
+        alone = len(jobs) == 1
+        listed = {job.name: listed_hashes(self.root, job.files) for job in jobs}
+        self.run_jobs(jobs, [texts[job.name] for job in jobs], before)
+
+        after = Snapshot(self.root, self.spec, self.git)
+        pending = pending_paths(self.root) if self.git else []
+        self.restore_records(before, after)
+        code, paths = self.violation(before, after, None if alone else [name for job in jobs for name in job.files])
+        changes = self.changes(before, after)
+        results: dict[str, tuple[str, str | None]] = {}
+        for job in jobs:
+            changed = bool(changes) if alone else (
+                listed_hashes(self.root, job.files) != listed[job.name]
+                or any(any_conflict([path], job.files) for path in changes))
+            results[job.name] = self.judge(job, changed, alone)
+        frozen = code in ("history-rewritten", "pushed")  # nothing is checked off or committed
+        if any(result == "test" for result, _ in results.values()):
+            passed = not frozen and not (alone and code) and self.tests_pass()
+            results = {name: (("done", None) if passed else ("failed", why)) if result == "test" else (result, why)
+                       for name, (result, why) in results.items()}
+        if alone and code is not None and results[jobs[0].name][0] != "failed":
+            results = {jobs[0].name: ("failed", None)}
+        done = [job.name for job in jobs if results[job.name][0] == "done"]
+        if not frozen:
+            if code != "tasks-changed":
+                text = check_off(before.tasks, done)
+                if text != self.tasks_path.read_bytes():
+                    atomic_write(self.tasks_path, text)
+            undone = [job.name for job in jobs if job.name not in done]
+            rest = f"unfinished work of {', '.join(undone)}" if undone else f"unfinished changes outside {', '.join(done)}"
+            done_files = None if alone else [name for job in jobs if job.name in done for name in job.files]
+            keep = {self.tasks_rel} if code == "tasks-changed" else set()
+            if not self.commit(done, done_files, rest, keep, pending):
+                code, paths = code or "commit-failed", paths or pending
+        self.done += done
+        self.close_record(number, results, before, after)
+        for name, (_, why) in results.items():
+            if why == "needs-files":
+                self.carry["files"] = {**(self.carry["files"] or {}), name: None}
+
+        failed = [job for job in jobs if results[job.name][0] == "failed"]
+        names = [job.name for job in failed]
+        if code is not None:
+            return self.failed(code, paths, tasks=names)
+        if failed:
+            report = task_report(failed[0].report())
+            return self.failed(results[names[0]][1], text=failed[0].tail(), tasks=names, step=f"implement {names[0]}",
+                               reason=report["reason"] if report is not None else None)
+        for job in jobs:
+            result, why = results[job.name]
+            if result == "interrupted" and why != "needs-files":
+                return self.unavailable(why, job.error or job.tail())
+        return None
+
+    def list_files(self, entries: list[dict]) -> dict | None:
+        """Let the model list the files of every open [P] task, once per run (D4); a record ends the attempt."""
+        stop = self.refusal()
+        if stop is not None:
+            return stop
+        parallel = [entry for entry in entries if entry["parallel"]]
+        limit = float(timing().get("task_seconds", LISTING_SECONDS))
+        job = Job(LISTING, self.root, self.temp / f"{LISTING}.txt", [], limit)
+        before = Snapshot(self.root, self.spec, self.git)
+        self.run_jobs([job], ["\n\n".join(entry["text"] for entry in parallel)], before)
+        after = Snapshot(self.root, self.spec, self.git)
+        pending = pending_paths(self.root) if self.git else []
+        self.restore_records(before, after)
+        code, paths = self.violation(before, after, allowed=[])
+        if code not in ("history-rewritten", "pushed"):
+            if code != "tasks-changed" and after.tasks != before.tasks:
+                atomic_write(self.tasks_path, before.tasks)
+            keep = {self.tasks_rel} if code == "tasks-changed" else set()
+            if not self.commit([], None, "unfinished changes made while listing the files of the tasks", keep, pending):
+                code, paths = code or "commit-failed", paths or pending
+        if code is not None:
+            return self.failed(code, paths, step="list the files of the parallel tasks")
+        if job.error is not None or job.killed is not None or job.code != 0:
+            return self.unavailable("launch" if job.error else job.killed or "exit-code", job.error or job.tail())
+        self.carry["files"] = listing_report(self.root, self.spec, job.report(), [entry["id"] for entry in parallel])
+        return None
+
+    def run(self) -> dict:
+        """The record of the attempt."""
+        stop = self.leftovers() or self.refusal() or self.tool_problem()
+        while stop is None:
+            entries = open_entries(read_text(self.tasks_path) or "")
+            if not entries:
+                return self.finished()
+            group = pick_tasks(entries)
+            if len(group) > 1:
+                if self.carry["files"] is None:
+                    stop = self.list_files(entries)
+                    continue
+                # A task whose files are not known never runs next to another one.
+                known = [entry for entry in group if self.carry["files"].get(entry["id"])]
+                group = known if known and known[0] is group[0] else group[:1]
+            stop = self.batch(group)
+        return stop
+
+
+# --- which tasks may run at the same time, and how many
+
+
+def pick_tasks(entries: list[dict]) -> list[dict]:
+    """The candidates of the next batch (D3). Only one: it runs alone."""
+    first = entries[0]
+    if not first["parallel"]:
+        return [first]
+    group: list[dict] = []
+    for entry in entries:
+        if not entry["parallel"] or entry["heading"] != first["heading"]:
+            break
+        if entry["id"] not in [other["id"] for other in group]:
+            group.append(entry)
+    waiting = {entry["id"] for entry in entries}
+    # A task that mentions another open task may depend on it.
+    free = [entry for entry in group if not (set(TASK_REFERENCE.findall(entry["text"])) & waiting) - {entry["id"]}]
+    return free or [first]
+
+
+def listing_report(root: Path, spec: str, data, ids: list[str]) -> dict[str, list[str]]:
+    """Task ID -> files, only for the tasks with exactly one usable list (D4)."""
+    items = data.get("tasks") if isinstance(data, dict) and set(data) == {"tasks"} else None
+    if not isinstance(items, list):
+        return {}
+    spec_tasks = [f"specs/{name}/tasks.md" for name in spec_dirs(root)]
+    result: dict[str, list[str]] = {}
+    seen: list[str] = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"id", "files"} or item["id"] not in ids:
+            continue
+        seen.append(item["id"])
+        files = item["files"]
+        if not isinstance(files, list) or not files or not all(isinstance(name, str) for name in files):
+            continue
+        files = list(dict.fromkeys(normalize_path(name) for name in files))
+        if any(not batch_path_ok(name) or secret(name) or is_protected(name, spec) for name in files):
+            continue
+        if not any_conflict(files, spec_tasks):
+            result[item["id"]] = files
+    return {task_id: files for task_id, files in result.items() if seen.count(task_id) == 1}
+
+
+BUCKETS = (("gemini-", "gemini-5h"), ("claude-", "3p-5h"), ("gpt-", "3p-5h"))
+
+
+def remaining_from_usage(raw: bytes, model: str) -> float | None:
+    """The unused percentage of the 5-hour window that model uses, from `agy usage --json`; None when unknown."""
+    bucket_id = next((bucket for prefix, bucket in BUCKETS if model.startswith(prefix)), None)
+    if bucket_id is None:
+        return None
+    try:
+        groups = json.loads(raw.decode("utf-8-sig"))["command"]["data"]["groups"]
+        left = next(bucket["remaining_fraction"] for group in groups for bucket in group["buckets"]
+                    if bucket["id"] == bucket_id)
+    except (ValueError, KeyError, TypeError, StopIteration, RecursionError):
+        return None
+    if isinstance(left, bool) or not isinstance(left, (int, float)) or not 0 <= left <= 1:
+        return None
+    return round(left * 100, 6)
+
+
+def worker_remaining(tool: str, model: str, command: list[str]) -> float | None:
+    """Ask the tool for its own usage (D6). Only agy can tell; any failure means unknown, never an error."""
+    if tool != "agy":
+        return None
+    options: dict = {"creationflags": NO_WINDOW} if WINDOWS else {"start_new_session": True}
+    with tempfile.TemporaryDirectory(prefix="sdd-drive-", ignore_cleanup_errors=True) as folder:
+        output = Path(folder) / "usage.json"
+        try:
+            with open(output, "wb") as handle:
+                process = subprocess.Popen([*command, "usage", "--json"], cwd=folder, stdin=subprocess.DEVNULL,
+                                           stdout=handle, stderr=subprocess.DEVNULL, **options)
+            try:
+                code = process.wait(timeout=query_seconds())
+            except subprocess.TimeoutExpired:
+                return None
+            finally:
+                if process.poll() is None:
+                    load_models().kill_tree(process)
+            return remaining_from_usage(output.read_bytes(), model) if code == 0 else None
+        except OSError:
+            return None
+
+
+# --- one model after the other
+
+
+def run_external(root: Path, attempt_id: int, carry: dict) -> dict:
+    """Do one attempt of another tool and write its record; returns the attempt."""
+    attempt = find_attempt(load_state(root), attempt_id)
+    begin_batch_run(root, attempt)
+    try:
+        with tempfile.TemporaryDirectory(prefix="sdd-drive-", ignore_cleanup_errors=True) as temp:
+            record = ExternalAttempt(root, attempt, carry, Path(temp)).run()
+    finally:
+        try:
+            remove_folder(own_dir(root) / WORKER_DIR)
+        except OSError:
+            pass  # it is removed before the next start
+    end_batch_run(root, attempt)
+    record["worktree"] = worktree_fingerprint(root)
+    record["tasks_hash"] = tasks_hash(root, attempt["spec"])
+
+    def write(s):
+        target = find_attempt(s, attempt_id)
+        target.update(record)
+        target["ended_at"] = utc_now()
+        apply_secrets(target)
+
+    return find_attempt(update_state(root, write), attempt_id)
+
+
+def drive_external(root: Path, attempt_id: int, fallback: str) -> int | None:
+    """Use the models of the settings in order while they turn out to be unavailable (D12).
+
+    Returns the attempt Claude has to do now, or None when the run ends here: the phase is done, a task failed, or
+    the settings can no longer be trusted.
+    """
+    carry: dict = {"files": None, "cleaned": False}
+    used: list[tuple[str, str]] = []
+    while True:
+        attempt = run_external(root, attempt_id, carry)
+        if attempt["outcome"] != "unavailable" or attempt["detail"]["code"] == "models-invalid":
+            return None
+        code = attempt["detail"]["code"]
+        used.append((attempt["tool"], attempt["model"]))
+        settings = read_settings(root)
+        problem = settings_problem(settings)
+        if problem is not None:
+            detail = make_detail("models-invalid", text=f"{problem.message} (before that: {code})")
+            update_state(root, lambda s: find_attempt(s, attempt_id).update(detail=detail))
+            return None
+        models = [] if external_refusal(settings) else [(m["tool"], m["model"]) for m in settings["models"]]
+        tool, model = next((item for item in models if item not in used), ("claude", fallback))
+        successor = "Claude takes over" if tool == "claude" else "the next model in the settings takes over"
+        reason = f"{attempt['tool']} {attempt['model']} could not be used ({code}); {successor}."
+        holder: dict = {}
+
+        def begin(s):
+            fresh = new_attempt(s, attempt["spec"], "implement", str(uuid.uuid4()) if tool == "claude" else None, False,
+                                model, reason, auto=False, tool=tool, handover=True)
+            s["driver"]["attempt"] = fresh["id"]
+            holder["id"] = fresh["id"]
+
+        update_state(root, begin)
+        attempt_id = holder["id"]
+        if tool == "claude":
+            return attempt_id
 
 
 def child_args(command: list[str], attempt: dict) -> list[str]:
@@ -2441,8 +3621,10 @@ def run_child(root: Path, attempt_id: int) -> None:
         "tree": tree_hashes(root, git) if phase == "check" else None,
     }
     earlier = [a for a in state["attempts"] if a["spec"] == spec and a["phase"] == phase and a["id"] < attempt_id]
-    continuing = attempt["resume"] or bool(earlier and earlier[-1]["outcome"] in RESUMABLE)  # --resume or --fresh
-    prompt = brief_text(root, spec, phase, resume=continuing)
+    continuing = attempt["resume"] or bool(earlier and earlier[-1]["outcome"] in RESUMABLE
+                                           and earlier[-1]["tool"] == "claude")  # --resume or --fresh
+    extra = after_other_tool(state, spec, attempt_id) if phase == "implement" else None
+    prompt = brief_text(root, spec, phase, resume=continuing, extra=extra)
     command = claude_command() or ["claude"]
     if phase == "implement":
         begin_batch_run(root, attempt)
@@ -2652,14 +3834,14 @@ def verify_check(root: Path, attempt: dict, report: dict, before: dict, git: boo
 
 
 def chain(state: dict, first_id: int | None = None) -> list[dict]:
-    """The attempts of one driver: from first_id, or the last attempt and the ones it automatically resumed."""
+    """The attempts of one driver: from first_id, or the last attempt and the ones it resumed or took over from."""
     attempts = state["attempts"]
     if not attempts:
         return []
     if first_id is not None:
         return [a for a in attempts if a["id"] >= first_id]
     index = len(attempts) - 1
-    while index > 0 and attempts[index]["auto"]:
+    while index > 0 and (attempts[index]["auto"] or attempts[index]["handover"]):
         index -= 1
     return attempts[index:]
 
@@ -2693,7 +3875,8 @@ def findings(root: Path, attempt: dict) -> tuple[list[dict] | None, int | None]:
 def attempt_view(root: Path, attempt: dict) -> dict:
     report = attempt["report"] or {}
     failure = None
-    if attempt["outcome"] == "failed" and "failure" in report:
+    if "failure" in report and (attempt["outcome"] == "failed"
+                                or (attempt["tool"] != "claude" and attempt["outcome"] == "verify-failed")):
         failure = dict(report["failure"])
         failure["tasks"] = list(report.get("tasks") or [])
     duration = None
@@ -2706,7 +3889,9 @@ def attempt_view(root: Path, attempt: dict) -> dict:
         "phase": attempt["phase"],
         "outcome": attempt["outcome"],
         "auto": attempt["auto"],
+        "handover": attempt["handover"],
         "counts_as_failure": attempt["outcome"] in FAILURE_OUTCOMES,
+        "tool": attempt["tool"],
         "model": attempt["model"],
         "model_used": attempt["model_used"],
         "reason": attempt["reason"],
@@ -2751,7 +3936,6 @@ def watch_limit_seconds(minutes: int) -> float:
 
 
 def command_watch(io: Io, options: dict) -> int:
-    read_records(io.root)
     return watch_loop(io, options.get("--minutes", DEFAULT_MINUTES))
 
 
@@ -2760,7 +3944,26 @@ def watch_loop(io: Io, minutes: int, first_id: int | None = None) -> int:
     root = io.root
     deadline = time.monotonic() + watch_limit_seconds(minutes)
     interval = min(2.0, max(0.05, poll_seconds() / 4))
-    state = read_records(root)
+
+    def records() -> dict | None:
+        """None when the time is up while the driver still works and the records cannot be read."""
+        # A tool may damage our records while it works; the driver puts them back when the tool has ended.
+        while True:
+            try:
+                return read_records(root)
+            except Failure:
+                if not lock_held(root):
+                    return read_records(root)  # the driver may have put them back just before it ended
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(interval)
+
+    def unreadable() -> int:
+        return io.emit(watch_output(root, {}, "running", [], None))
+
+    state = records()
+    if state is None:
+        return unreadable()
     driver = state["driver"]
     reported_wait = (driver["attempt"], driver["waiting_until"]) if driver and driver["phase"] == "waiting" else None
     if first_id is None and driver is None and state["launch"] is None and not lock_held(root):
@@ -2769,7 +3972,9 @@ def watch_loop(io: Io, minutes: int, first_id: int | None = None) -> int:
             raise fail("no-driver")
         return io.emit(watch_output(root, state, "finished", attempts, None))
     while True:
-        state = read_records(root)
+        state = records()
+        if state is None:
+            return unreadable()
         attempts = chain(state, first_id)
         driver = state["driver"]
         launch = state["launch"]
@@ -2834,6 +4039,7 @@ def command_test(io: Io, options: dict) -> int:
         nxt = status["next"]
         if nxt["action"] != "test" or nxt["spec"] != spec:
             raise fail("not-next", f"{spec} test")
+        check_settings(status)
         check_dirty(status)
         command, problem = test_command(root, spec)
         if command is None:
@@ -2895,10 +4101,11 @@ def command_finalize(io: Io, options: dict) -> int:
         save_state(root, state)
     finally:
         lock.release()
-    output = {"spec": None, "phase": None, "model": None, "started_at": None, "outcome": None, "auto_resume": None,
+    output = {"spec": None, "phase": None, "tool": None, "model": None, "started_at": None, "outcome": None, "auto_resume": None,
               "state_after": None}
     if last is not None:
-        output.update({key: last[key] for key in ("spec", "phase", "model", "started_at", "outcome", "auto_resume")})
+        output.update({key: last[key] for key in ("spec", "phase", "tool", "model", "started_at", "outcome",
+                                                  "auto_resume")})
         if (root / "specs" / last["spec"]).is_dir():
             row = Context(root, state).spec_state(last["spec"])
             output["state_after"] = {key: row[key] for key in ("state", "next_phase", "tasks_total", "tasks_open")}
@@ -2930,6 +4137,7 @@ def command_clear(io: Io, options: dict) -> int:
         cancel = folder / CANCEL_NAME
         if cancel.exists():
             cancel.unlink()
+        remove_folder(folder / WORKER_DIR)
         for entry in folder.iterdir():
             if TEMP_FILE.match(entry.name):
                 entry.unlink()
