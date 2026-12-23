@@ -1,7 +1,7 @@
 # claude-settings Constitution
 
 claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行部署指令，以及以 Spec Kit
-為主的 6 個 SDD skill。
+為主的 SDD skill。
 
 ## Core Principles
 
@@ -45,15 +45,23 @@ claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行�
 
 - 內容只為維護者自己的偏好設計，不為其他使用者提供可調選項。
 - repo 是公開的，MUST NOT 提交機密、憑證、機器專屬路徑與個人信箱。
+- 機密值 MUST NOT 出現在對話、進度檔與產出中，只記錄它的位置或用途。
 
 ### VI. 文件語言
 
 - constitution 與 spec MUST 使用繁體中文，MUST、SHOULD 等規範詞保留英文。
 - Skill MUST 以英文撰寫，且每個 skill 的資料夾 MUST 有一份繁體中文的 README 簡述。
 
+### VII. Python script 以 uv 執行、只用標準函式庫
+
+- Python script MUST 以 uv 執行。
+- Python script MUST 只使用標準函式庫，MUST NOT 依賴第三方套件。
+
+理由：現有的 script 都是如此，寫成原則讓之後新 skill 的 plan 一致。
+
 ## Governance
 
 - 本 constitution 優先於其他開發慣例。
 - 修訂 MUST 經維護者確認，並更新版本號。
 
-**Version**: 1.0.2 | **Ratified**: 2026-11-19 | **Last Amended**: 2026-11-20
+**Version**: 1.1.0 | **Ratified**: 2026-11-19 | **Last Amended**: 2026-12-15
