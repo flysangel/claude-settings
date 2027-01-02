@@ -22,7 +22,7 @@ Project Supervisor 監督一個專案的 skill：接手 Spec 已定案的專案�
 | 紅線：你撤回、改名或自行完成了進行中的 spec | 一直等你選擇繼續或放下；放下前請先關閉它的 PR，commit 會保留在 clone |
 | 紅線：不是 bot push 的 commit 出現在它的分支 | 一直等你 |
 | 文件 PR 的內容全部撤回 | 請你關閉該 PR，之後自動繼續 |
-| 紅線：checklist 有未勾選項目、`plan-input.md` 有未套用或無法判讀的項目 | 一直等你 |
+| 紅線：checklist 有未勾選項目 | 一直等你 |
 | 紅線：用量無法自動恢復，或修補 2 次仍失敗 | 一直等你 |
 | 有任何提問還沒有回覆 | 不合併 |
 | 合併門檻未通過且需要你決定（例如高風險改動、自行決定了需求取捨） | 保留 PR，一直等你 |
@@ -56,6 +56,6 @@ uv run <skill 資料夾>/scripts/check.py <專案路徑>
 ## 前置需求
 
 - `uv`、`git`、已登入的 `gh`，以及 `orca` 指令。
-- 已部署 `sdd-drive` 與 `sdd-grill` skill。
+- 已部署 `sdd-drive` skill。
 - 專案有 `origin`，預設分支是 `main`。
 - 專案的 PR 有 CI 檢查。

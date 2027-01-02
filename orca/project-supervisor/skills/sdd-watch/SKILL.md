@@ -78,7 +78,7 @@ When the round ends and there is nothing to tell the maintainer, answer `NO_REPL
 | `dirty` | "Leftovers". |
 | `deliver` | Run `supervise deliver --spec <spec>` for the spec that is the current branch. |
 | `sync` | Run `supervise sync`. |
-| `plan-input`, `checklists` | "Only the maintainer". |
+| `checklists` | "Only the maintainer". |
 | `not-handed-over-spec` | `sdd_drive.next.spec` is outside the range. Red line `spec-change`: ask about it. Look first whether the maintainer has finished it in their own branch (all tasks of its `tasks.md` in `<source>` are checked): then it has to be merged into `main` first, because a handover does not take in a finished spec. Otherwise ask whether to supervise it too; when they agree, they commit what is missing. Then run `supervise handover` again. |
 | `blocked` | `sdd-drive` refuses; see `sdd_drive.reason`. Tell the maintainer what it needs (`speckit-missing`: `/sdd-init`; `speckit-incomplete`: `/sdd-update`; `no-specs`: `/sdd-grill`; others: the `error`) and end the round. Repair nothing in `.specify/`. |
 | `start` | "Starting a step". |
@@ -117,23 +117,15 @@ it.
 | `protected-or-diverged` | protected files were changed, branches diverged, somebody else pushed, a pull request has conflicts, or something looks like a leaked secret |
 | `spec-change` | a spec or the constitution would have to change, the maintainer changed the spec under way or does not need it any more, or a spec outside the range comes next |
 | `checklist` | a checklist has unchecked items |
-| `plan-input` | a `plan-input.md` has items that were not applied or cannot be read |
 | `usage-or-repeated-failure` | the quota does not come back by itself, or 2 repairs did not help |
 | `merge-confirmation` | the gate did not pass and the maintainer has to decide about the pull request |
 
-**Only the maintainer.** These two stop the work, and only the maintainer decides. Never check off a checklist item and
-never edit a `plan-input.md`. Look at `answer` in the output of `status` first: it is their latest decision about this
-spec. Without one, ask:
-
-- `checklists` (red line `checklist`): name every file in `sdd_drive.next.checklists` with its open items. Options: they
-  finish the review and commit it, or they go on anyway. Only after the maintainer explicitly chose to go on, start this step with
-  `--ignore-checklists`. When the files change, or after the spec was merged or dropped, `answer` is
-  empty again: ask again.
-- `plan-input` (red line `plan-input`): run `sdd-drive status` and list the `unapplied` items or the `problem` of every
-  entry in `plan_inputs`, never the content of a line that looks like a secret. Options: they have the plan made again,
-  or the plan stays as it is.
-  Only after the maintainer explicitly chose to keep it, run `sdd-drive keep-plan --spec <spec>`. Only after they explicitly chose
-  a new plan, and on the spec's own branch, delete its `plan.md` and `tasks.md` and commit that.
+**Only the maintainer.** The action `checklists` stops the work, and only the maintainer decides. Never check off a
+checklist item. Look at `answer` in the output of `status` first: it is their latest decision about this spec. Without
+one, ask with the red line `checklist`: name every file in `sdd_drive.next.checklists` with its open items. Options: they
+finish the review and commit it, or they go on anyway. Only after the maintainer explicitly chose to go on, start this
+step with `--ignore-checklists`. When the files change, or after the spec was merged or dropped, `answer` is empty again:
+ask again.
 
 They commit in their own folder; then run `supervise handover` again. Before the spec has its branch, the documents
 reach the clone through `main`. After that the action is `spec-changed`.
@@ -165,12 +157,12 @@ spec up, for example because its pull request has conflicts, ask once more in th
 
 ## Starting a step
 
-`sdd_drive.next` has the spec, the phase, the `hints` and, in `retry`, the result that makes this a repetition.
+`sdd_drive.next` has the spec, the phase and, in `retry`, the result that makes this a repetition.
 
 1. Choose the model: `opus` for plan and check, `sonnet` for tasks; for implement `sonnet` when the work is mechanical,
    `opus` for new design or after a failure. Write the reason as one English sentence of at most 300 characters.
-2. Run `sdd-drive start --spec <spec> --phase <phase> --agent claude --model <model> --reason '<reason>'`. Keep the
-   `id` and the `prompt` it prints. When it is refused, no step was registered: launch nothing.
+2. Run `sdd-drive start --spec <spec> --phase <phase> --agent claude`. Keep the `id` and the `prompt` it prints.
+   When it is refused, no step was registered: launch nothing.
 3. Launch one executor, with the `prompt` verbatim:
 
    ```text
@@ -179,7 +171,8 @@ spec up, for example because its pull request has conflicts, ask once more in th
 
    When the reply is lost, repeat the same command with `--retry-launch <operationId>` from the error. Never launch a
    second one.
-4. Run `supervise dispatch --step <id> --session <Orca session ID of the launched agent>`.
+4. Run `supervise dispatch --step <id> --session <Orca session ID of the launched agent> --model <model>
+   --reason '<reason>'`, with the model and the reason of point 1.
 5. End the round. Do not wait for the executor; the periodic check wakes you.
 
 `branch-diverged` from `start` is the red line `protected-or-diverged`. After any other refusal, go back to `status`.

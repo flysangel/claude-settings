@@ -213,9 +213,8 @@ def write_state(root: Path, state: dict) -> None:
     state_file(root).write_bytes((json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
 
-def blank_state(baseline=(), **changes) -> dict:
-    state = {"tool": "sdd-drive", "schema": 2, "attempts": [], "baseline": list(baseline), "baseline_reset": False,
-             "tests": []}
+def blank_state(**changes) -> dict:
+    state = {"tool": "sdd-drive", "schema": 3, "attempts": [], "tests": []}
     state.update(changes)
     return state
 
@@ -227,8 +226,7 @@ T1 = "2026-11-21T10:05:00Z"
 def attempt(id: int = 1, spec: str = "001-alpha", phase: str = "plan", outcome: str | None = "succeeded",
             **changes) -> dict:
     record = {
-        "id": id, "spec": spec, "phase": phase, "agent": "claude", "model": "opus", "reason": "Design work.",
-        "started_at": T0, "ended_at": None if outcome is None else T1, "outcome": outcome, "report": None,
+        "id": id, "spec": spec, "phase": phase, "agent": "claude", "started_at": T0, "ended_at": None if outcome is None else T1, "outcome": outcome, "report": None,
         "problems": [], "worktree": None, "task_ids": None, "convergence": None, "tasks_hash": None, "appended": None,
     }
     record.update(changes)
@@ -247,7 +245,6 @@ def head_of(root: Path) -> str:
 
 
 def hash_of(module, root: Path, spec: str) -> str:
-    module.load_grill()
     return module.tasks_hash(root, spec)
 
 
@@ -347,10 +344,8 @@ def windows_lock_reads(monkeypatch, root: Path):
         yield
 
 
-def start_step(module, root: Path, spec: str, phase: str, agent: str = "claude", model: str = "sonnet",
-               reason: str = "Mechanical work.", *extra: str) -> Result:
-    return drive(module, root, "start", "--spec", spec, "--phase", phase, "--agent", agent, "--model", model,
-                 "--reason", reason, *extra)
+def start_step(module, root: Path, spec: str, phase: str, agent: str = "claude", *extra: str) -> Result:
+    return drive(module, root, "start", "--spec", spec, "--phase", phase, "--agent", agent, *extra)
 
 
 def finish_step(module, root: Path, *extra: str, id: int | None = None, status: str = "completed",
@@ -378,7 +373,7 @@ def good_work(root: Path, spec: str, phase: str) -> None:
 def run_phase(module, root: Path, spec: str, phase: str, agent: str = "claude", work=good_work, commit: bool = True,
               convergence: str = "converged", *extra: str) -> dict:
     """start, the work of an executor, finish with status completed; the output of finish."""
-    started = start_step(module, root, spec, phase, agent, "sonnet", "Mechanical work.", *extra)
+    started = start_step(module, root, spec, phase, agent, *extra)
     assert started.code == 0, started.describe()
     work(root, spec, phase)
     if commit and (root / ".git").exists() and git_run(root, "status", "--porcelain").strip():
@@ -397,7 +392,7 @@ def status(module, root: Path) -> dict:
 # ======================================================== arguments and output
 
 
-START = ["start", "--spec", "001-alpha", "--phase", "plan", "--agent", "claude", "--model", "opus", "--reason", "r"]
+START = ["start", "--spec", "001-alpha", "--phase", "plan", "--agent", "claude"]
 FINISH = ["finish", "--id", "1", "--status", "completed", "--summary", "s"]
 TEST = ["test", "--spec", "001-alpha", "--agent", "claude"]
 FINISH_FAILED = ["finish", "--id", "1", "--status", "failed", "--summary", "s", *FAILED]
@@ -413,14 +408,13 @@ def changed_argv(argv: list[str], **values) -> list[str]:
 
 
 @pytest.mark.parametrize("argv", [
-    [], ["nope"], ["status", "extra"], ["status", "--ignore-checklists"], ["test"], ["clear", "--all"], ["abandon", "--id", "1", "--force"],
-    [*TEST, "--spec", "001-alpha"], ["keep-plan"],
+    [], ["nope"], ["status", "extra"], ["status", "--ignore-checklists"], ["test"], ["abandon", "--id", "1", "--force"],
+    [*TEST, "--spec", "001-alpha"],
     TEST[:3], changed_argv(TEST, agent="codex"), changed_argv(TEST, spec=None), [*TEST, "--agent", "agy"], ["abandon"], ["abandon", "--id", "x"],
     START[:-1], [*START, "--ignore-checklists", "--ignore-checklists"],
-    *[changed_argv(START, **{name: None}) for name in ("spec", "phase", "agent", "model", "reason")],
+    *[changed_argv(START, **{name: None}) for name in ("spec", "phase", "agent")],
     changed_argv(START, spec="../x"), changed_argv(START, phase="test"), changed_argv(START, agent="codex"),
-    changed_argv(START, model="bad model"), changed_argv(START, model="x" * 65), changed_argv(START, model="opus\n"),
-    changed_argv(START, reason="x" * 301), changed_argv(START, reason="two\nlines"), changed_argv(START, reason="  "),
+    [*START, "--model", "opus"], [*START, "--reason", "Design work."],
     *[changed_argv(FINISH, **{name: None}) for name in ("id", "status", "summary")],
     changed_argv(FINISH, id="0"), changed_argv(FINISH, id="-1"), changed_argv(FINISH, id="1.0"),
     changed_argv(FINISH, status="done"), changed_argv(FINISH, summary="x" * 1001),
@@ -444,7 +438,7 @@ def test_usage_errors(drive_module, tmp_path, argv):
 
 
 @pytest.mark.parametrize("command", ["run", "watch", "cancel", "finalize", "brief", "batch-start", "batch-end",
-                                     "_drive"])
+                                     "_drive", "keep-plan", "clear"])
 def test_removed_commands_are_usage(drive_module, tmp_path, command):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     result = drive(drive_module, root, command)
@@ -453,7 +447,7 @@ def test_removed_commands_are_usage(drive_module, tmp_path, command):
 
 STATUS_KEYS = ["speckit", "agents", "git", "branch", "own_dir", "locked", "holder", "open_step",
                "last_attempt", "dirty",
-               "leftovers", "specs", "plan_inputs", "next"]
+               "leftovers", "specs", "next"]
 
 
 def test_output_is_one_utf8_json_object_with_lf_and_indent_two(drive_module, tmp_path):
@@ -468,27 +462,18 @@ def test_output_is_one_utf8_json_object_with_lf_and_indent_two(drive_module, tmp
 
 def test_non_ascii_is_kept_as_is(drive_module, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 0)}})
-    write_state(root, blank_state(attempts=[attempt(reason="理由是設計工作。")]))
+    write_state(root, blank_state(attempts=[attempt(report={"status": "completed", "summary": "完成設計。"})]))
     out = drive(drive_module, root, "status").out.decode("utf-8")
     assert "\\u" not in out
 
 
-def copy_skill_without_grill(tmp_path: Path) -> Path:
+def test_the_script_needs_no_other_skill(tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {}})
     skills = tmp_path / "skills-copy"
     shutil.copytree(SCRIPT.parent.parent, skills / "sdd-drive", ignore=shutil.ignore_patterns("__pycache__"))
-    return skills / "sdd-drive" / "scripts" / "sdd_drive.py"
-
-
-@pytest.mark.parametrize("argv", [["status"], START, FINISH, ["abandon", "--id", "1"],
-                                  TEST, ["keep-plan", "--spec", "001-alpha"], ["clear"]])
-def test_missing_sdd_grill_is_dependency_for_every_command(tmp_path, argv):
-    root = make_project(tmp_path, specs={"001-alpha": {}})
-    script = copy_skill_without_grill(tmp_path)
-    done = drive_real(root, *argv, script=script)
-    assert done.returncode == 3, done.stdout
-    data = json.loads(done.stdout.decode("utf-8"))
-    assert data["reason"] == "dependency"
-    assert data["error"] in done.stderr.decode("utf-8")
+    done = drive_real(root, "status", script=skills / "sdd-drive" / "scripts" / "sdd_drive.py")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.decode("utf-8"))["next"]["action"] == "start"
 
 
 def test_real_script_runs_through_uv(tmp_path):
@@ -522,12 +507,15 @@ def test_own_dir_none_ours_conflict(drive_module, tmp_path):
     (root / ".specify" / "sdd-drive" / "lock").write_bytes(b"")
     (root / ".specify" / "sdd-drive" / ".state.json.abc.tmp").write_bytes(b"{}")
     assert status(drive_module, root)["own_dir"] == "ours"
-    for name in ("open-step.json", "brief.md", "cancel", "batches.json", "plan-handover.json",
-                 ".open-step.json.a.tmp", ".brief.md.b.tmp", "..gitignore.def.tmp", ".cancel.ghi.tmp"):
+    for name in ("open-step.json", "brief.md", "plan-inputs.json", ".open-step.json.a.tmp", ".brief.md.b.tmp",
+                 "..gitignore.def.tmp"):
         (root / ".specify" / "sdd-drive" / name).write_bytes(b"")
     assert status(drive_module, root)["own_dir"] == "ours"
-    (root / ".specify" / "sdd-drive" / ".other.jkl.tmp").write_bytes(b"")
-    assert drive(drive_module, root, "status").json["own_dir"] == "conflict"
+    for name in (".other.jkl.tmp", "cancel", "batches.json", "plan-handover.json"):  # the last three are of schema 1
+        stranger = root / ".specify" / "sdd-drive" / name
+        stranger.write_bytes(b"")
+        assert drive(drive_module, root, "status").json["own_dir"] == "conflict", name
+        stranger.unlink()
 
 
 @pytest.mark.parametrize("change", ["stranger", "gitignore", "folder"])
@@ -544,7 +532,7 @@ def test_own_dir_conflict(drive_module, tmp_path, change):
     before = tree_snapshot(root)
     result = drive(drive_module, root, "status")
     assert (result.code, result.json["reason"], result.json["own_dir"]) == (1, "conflict", "conflict")
-    for argv in (["clear"], TEST, ["keep-plan", "--spec", "001-alpha"], START, FINISH):
+    for argv in (TEST, START, FINISH):
         result = drive(drive_module, root, *argv)
         assert (result.code, result.json["reason"]) == (1, "conflict"), argv
     assert tree_snapshot(root) == before
@@ -567,7 +555,6 @@ def test_own_dir_ignores_entries_that_vanish_while_it_is_read(drive_module, tmp_
             yield folder / "open-step.json"
 
     monkeypatch.setattr(Path, "iterdir", iterdir_with_ghosts)
-    drive_module.load_grill()
     assert drive_module.own_dir_state(root) == "ours"
     assert status(drive_module, root)["own_dir"] == "ours"
 
@@ -577,8 +564,7 @@ def test_own_dir_stays_ours_while_state_is_rewritten(drive_module, tmp_path):
     import threading
 
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    drive_module.load_grill()
-    state = drive_module.empty_state([])
+    state = drive_module.empty_state()
     drive_module.save_state(root, state)
     stop = threading.Event()
 
@@ -602,8 +588,7 @@ def test_state_reads_and_writes_wait_out_windows_sharing_violations(drive_module
     """Windows refuses to replace an open file and to open a file being replaced; both sides retry briefly."""
     root = make_project(tmp_path, specs={"001-alpha": {}})
     m = drive_module
-    m.load_grill()
-    m.save_state(root, m.empty_state([]))
+    m.save_state(root, m.empty_state())
     monkeypatch.setattr(m, "WINDOWS", True)
     failures = {"replace": 3, "read": 3}
     real_replace, real_read_bytes = os.replace, Path.read_bytes
@@ -622,9 +607,9 @@ def test_state_reads_and_writes_wait_out_windows_sharing_violations(drive_module
 
     monkeypatch.setattr(m.os, "replace", busy_replace)
     monkeypatch.setattr(Path, "read_bytes", busy_read_bytes)
-    state = m.empty_state(["001-alpha"])
+    state = blank_state(attempts=[attempt(1)])
     m.save_state(root, state)
-    assert m.load_state(root)["baseline"] == ["001-alpha"]
+    assert m.load_state(root) == state
     assert failures == {"replace": 0, "read": 0}
     assert not [p.name for p in (root / ".specify" / "sdd-drive").iterdir() if p.name.endswith(".tmp")]
 
@@ -653,13 +638,12 @@ def test_state_write_replaces_through_a_temporary_file(drive_module, tmp_path, m
     root = make_project(tmp_path, specs={"001-alpha": {}})
     write_state(root, blank_state())
     before = state_file(root).read_bytes()
-    drive_module.load_grill()
 
     def broken(src, dst):
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(drive_module.os, "replace", broken)
-    result = drive(drive_module, root, "clear")
+    result = drive(drive_module, root, *START)
     assert (result.code, result.json["reason"]) == (1, "os-error")
     assert state_file(root).read_bytes() == before
     assert [p.name for p in state_file(root).parent.iterdir() if p.name.endswith(".tmp")] == []
@@ -667,7 +651,7 @@ def test_state_write_replaces_through_a_temporary_file(drive_module, tmp_path, m
 
 def test_atomic_write_leaves_no_temporary_file(drive_module, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    drive(drive_module, root, "clear")
+    assert drive(drive_module, root, *START).code == 0
     assert [p.name for p in state_file(root).parent.iterdir() if p.name.endswith(".tmp")] == []
 
 
@@ -682,8 +666,7 @@ def test_held_lock_refuses_writers_but_not_status(drive_module, tmp_path):
         assert data["locked"] is True and data["next"]["action"] == "test"
         before = snapshot_without_lock(root)
         assert LOCK_REL not in before and ".specify/sdd-drive/state.json" in before
-        for argv in (START, FINISH, TEST, ["keep-plan", "--spec", "001-alpha"], ["clear"],
-                     ["abandon", "--id", "1"]):
+        for argv in (START, FINISH, TEST, ["abandon", "--id", "1"]):
             result = drive(drive_module, root, *argv)
             assert (result.code, result.json["reason"]) == (1, "locked"), argv
         assert snapshot_without_lock(root) == before
@@ -714,7 +697,6 @@ def test_script_never_reads_the_lock_file_while_it_is_held(drive_module, tmp_pat
     """On Windows a locked byte range cannot be read; the fingerprint, the tree hashes and status must skip it."""
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 1)}})
     write_state(root, blank_state(attempts=[attempt(1, phase="implement")]))
-    drive_module.load_grill()
     with hold_lock(root):
         assert (root / LOCK_REL).is_file()
         (root / "specs" / "001-alpha" / "dirty.txt").write_bytes(b"x")
@@ -751,7 +733,6 @@ class FakeMsvcrt:
 def test_windows_lock_branch(drive_module, tmp_path, monkeypatch):
     """Elsewhere FakeMsvcrt stands in for msvcrt; on Windows the real one is used."""
     m = drive_module
-    m.load_grill()
     root = make_project(tmp_path, specs={"001-alpha": {}})
     fake = FakeMsvcrt()
     if os.name != "nt":
@@ -796,7 +777,6 @@ def test_status_does_not_create_the_lock(drive_module, tmp_path):
 
 @pytest.fixture
 def m(drive_module):
-    drive_module.load_grill()
     return drive_module
 
 
@@ -971,7 +951,7 @@ def test_states_before_all_tasks_are_checked(m, tmp_path, specs, expected):
     root = make_project(tmp_path, specs={"001-alpha": specs})
     row = status(m, root)["specs"][0]
     assert (row["state"], row["next_phase"], row["tasks_total"], row["tasks_open"]) == expected
-    assert list(row) == ["spec", "state", "next_phase", "baseline", "tasks_total", "tasks_open", "failures"]
+    assert list(row) == ["spec", "state", "next_phase", "tasks_total", "tasks_open", "failures"]
 
 
 @pytest.mark.parametrize("line,expected", [
@@ -1052,25 +1032,20 @@ def test_next_is_decided_by_the_first_unfinished_spec_only(m, tmp_path):
     assert [row["spec"] for row in data["specs"]] == ["001-alpha", "002-beta"]
 
 
-def test_next_fields_and_hints(m, tmp_path):
+def test_next_fields(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True}})
-    write_tree(root, {"specs/001-alpha/contracts/cli.md": "x", "specs/001-alpha/contracts/skill.md": "y"})
-    commit_all(root)
-    write_state(root, blank_state(attempts=[attempt(1), attempt(2, phase="tasks", model="sonnet", outcome="failed")]))
+    write_state(root, blank_state(attempts=[attempt(1), attempt(2, phase="tasks", outcome="failed")]))
     nxt = status(m, root)["next"]
-    assert list(nxt) == ["action", "spec", "phase", "branch", "retry", "failures", "test_command", "covers", "hints",
+    assert list(nxt) == ["action", "spec", "phase", "branch", "retry", "failures", "test_command", "covers",
                          "checklists"]
-    plan_bytes = (root / "specs/001-alpha/plan.md").stat().st_size
     assert nxt == {"action": "start", "spec": "001-alpha", "phase": "tasks", "branch": "001-alpha", "retry": "failed",
-                   "failures": {"tasks": 1}, "test_command": None, "covers": None, "checklists": None, "hints": {
-                       "requirements": 3, "user_stories": 2, "plan_bytes": plan_bytes, "contracts": 2, "tasks_total": 0,
-                       "tasks_open": 0, "phase_failures": 1, "models_used": ["opus", "sonnet"]}}
+                   "failures": {"tasks": 1}, "test_command": None, "covers": None, "checklists": None}
 
 
 def test_next_none_when_every_spec_is_done(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 1)}})
-    write_state(root, blank_state(baseline=["001-alpha"],
-                                  tests=[test_record("001-alpha", hash_of(m, root, "001-alpha"))]))
+    write_state(root, blank_state(attempts=[
+        attempt(1, phase="check", convergence="converged", tasks_hash=hash_of(m, root, "001-alpha"))]))
     data = status(m, root)
     assert data["specs"][0]["state"] == "done"
     assert data["next"] == {key: ("none" if key == "action" else None) for key in data["next"]}
@@ -1148,20 +1123,17 @@ def test_start_prepares_and_records(m, tmp_path, agent):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     write_tree(root, {".specify/feature.json": '{"feature_directory": "specs/000-x", "keep": true}'})
     start_head = head_of(root)
-    result = start_step(m, root, "001-alpha", "plan", agent, "opus", "New interface design.")
+    result = start_step(m, root, "001-alpha", "plan", agent)
     assert result.code == 0, result.describe()
     started = read_state(root)["attempts"][0]["started_at"]
     assert result.json == {
-        "id": 1, "spec": "001-alpha", "phase": "plan", "branch": "001-alpha", "agent": agent, "model": "opus",
-        "reason": "New interface design.", "started_at": started, "continues": False,
+        "id": 1, "spec": "001-alpha", "phase": "plan", "branch": "001-alpha", "agent": agent,
+        "started_at": started, "continues": False,
         "brief": ".specify/sdd-drive/brief.md",
         "prompt": "Read .specify/sdd-drive/brief.md in the project root and do exactly what it says. It must be for "
-                  "step 1; otherwise stop and say so.",
-        "plan_input": []}
-    assert list(result.json) == ["id", "spec", "phase", "branch", "agent", "model", "reason", "started_at", "continues",
-                                 "brief", "prompt", "plan_input"]
-    assert read_state(root)["attempts"] == [attempt(1, agent=agent, model="opus", reason="New interface design.",
-                                                    started_at=started, outcome=None)]
+                  "step 1; otherwise stop and say so."}
+    assert list(result.json) == ["id", "spec", "phase", "branch", "agent", "started_at", "continues", "brief", "prompt"]
+    assert read_state(root)["attempts"] == [attempt(1, agent=agent, started_at=started, outcome=None)]
     assert json.loads((root / ".specify/feature.json").read_text(encoding="utf-8")) == {
         "feature_directory": "specs/001-alpha", "keep": True}
     assert branch_of(root) == "001-alpha" and head_of(root) == start_head
@@ -1173,7 +1145,7 @@ def test_start_prepares_and_records(m, tmp_path, agent):
 def test_start_without_git(m, tmp_path):
     root = make_project(tmp_path, git=False, specs={"001-alpha": {"plan": True}})
     result = start_step(m, root, "001-alpha", "tasks").json
-    assert (result["branch"], result["plan_input"]) == (None, None)
+    assert result["branch"] is None
     assert run_result(m, root, "001-alpha", "tasks")["outcome"] == "succeeded"
 
 
@@ -1193,14 +1165,6 @@ def refused(m, root: Path, reason: str, argv: list[str], **fields) -> dict:
     assert (without_own(root), branch_of(root)) == (before, branch)
     assert (state_file(root).read_bytes() if state_file(root).exists() else None) == records
     return result.json
-
-
-@pytest.mark.parametrize("changes", [{"reason": "use token=" + SECRET_VALUE}, {"model": SECRET_VALUE}])
-def test_start_refuses_a_secret(m, tmp_path, changes):
-    root = make_project(tmp_path, specs={"001-alpha": {}})
-    before = tree_snapshot(root)
-    data = refused(m, root, "secret", changed_argv(START, **changes))
-    assert SECRET_VALUE not in json.dumps(data) and tree_snapshot(root) == before
 
 
 def test_start_refuses_what_is_not_next(m, tmp_path):
@@ -1232,8 +1196,8 @@ def test_start_refuses_a_diverged_branch(m, tmp_path):
 
 def test_start_refuses_while_a_step_is_open(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    start_step(m, root, "001-alpha", "plan", "agy", "gemini", "First.")
-    opened = {"id": 1, "spec": "001-alpha", "phase": "plan", "agent": "agy", "model": "gemini", "reason": "First.",
+    start_step(m, root, "001-alpha", "plan", "agy")
+    opened = {"id": 1, "spec": "001-alpha", "phase": "plan", "agent": "agy",
               "started_at": read_state(root)["attempts"][0]["started_at"]}
     data = refused(m, root, "step-open", START, open_step=opened)
     assert "agy" in data["error"] and opened["started_at"] in data["error"]
@@ -1250,19 +1214,15 @@ def test_the_refusals_of_start_come_in_the_documented_order(m, tmp_path):
     git_run(root, "switch", "--quiet", "-c", "001-alpha")
     commit_all(root, "diverged")
     git_run(root, "switch", "--quiet", start)
-    write_tree(root, {"specs/001-alpha/plan-input.md": "- [constraint] New\n",
-                      "specs/001-alpha/checklists/ux.md": "- [ ] CHK001 a\n"})
+    write_tree(root, {"specs/001-alpha/checklists/ux.md": "- [ ] CHK001 a\n"})
     commit_all(root)
     write_tree(root, {"mine.txt": "x"})
     write_state(root, blank_state(attempts=[attempt(1, phase="tasks", outcome=None)]))
     implement = changed_argv(START, phase="implement")
     with hold_lock(root):
-        assert drive(m, root, *changed_argv(START, reason="token=" + SECRET_VALUE)).json["reason"] == "secret"
         assert drive(m, root, *START).json["reason"] == "locked"
     refused(m, root, "step-open", START)
     write_state(root, blank_state())
-    refused(m, root, "plan-input", START, plan_inputs=status(m, root)["plan_inputs"])
-    assert drive(m, root, "keep-plan", "--spec", "001-alpha").code == 0
     refused(m, root, "not-next", START)
     refused(m, root, "dirty", implement)
     (root / "mine.txt").unlink()
@@ -1440,14 +1400,13 @@ def test_a_reported_failure_of_a_check_needs_no_convergence(m, tmp_path):
 def test_finish_output_of_a_plan(m, tmp_path):
     root = project_at(m, tmp_path, "plan")
     result = run_phase(m, root, "001-alpha", "plan")
-    assert list(result) == ["id", "spec", "phase", "agent", "model", "reason", "outcome", "counts_as_failure",
-                            "duration_seconds", "summary", "failure", "problems", "convergence", "findings",
-                            "findings_total", "plan_input", "dirty", "state_after"]
+    assert list(result) == ["id", "spec", "phase", "agent", "outcome", "counts_as_failure", "duration_seconds", "summary", "failure", "problems", "convergence", "findings",
+                            "findings_total", "dirty", "state_after"]
     assert 0 <= result.pop("duration_seconds") < 60
     assert result == {
-        "id": 1, "spec": "001-alpha", "phase": "plan", "agent": "claude", "model": "sonnet", "reason": "Mechanical work.",
+        "id": 1, "spec": "001-alpha", "phase": "plan", "agent": "claude",
         "outcome": "succeeded", "counts_as_failure": False, "summary": "Done.", "failure": None, "problems": [],
-        "convergence": None, "findings": None, "findings_total": None, "plan_input": [], "dirty": [],
+        "convergence": None, "findings": None, "findings_total": None, "dirty": [],
         "state_after": {"state": "planned", "next_phase": "tasks", "tasks_total": 0, "tasks_open": 0}}
 
 
@@ -1512,7 +1471,7 @@ def test_gaps_lead_back_to_implement(m, tmp_path, agent, said):
     assert (nxt["spec"], nxt["phase"], nxt["retry"], nxt["failures"]) == ("001-alpha", "implement", None, {"check": 1})
     assert run_phase(m, root, "001-alpha", "implement", agent)["outcome"] == "succeeded"
     assert drive(m, root, *TEST).json["passed"] is True
-    assert status(m, root)["next"]["hints"]["check_failures"] == 1
+    assert status(m, root)["specs"][0]["failures"] == {"check": 1}
     assert run_phase(m, root, "001-alpha", "check", agent, nothing)["state_after"]["state"] == "done"
 
 
@@ -1521,6 +1480,39 @@ def test_a_check_that_says_it_appended_but_did_not(m, tmp_path):
     result = run_phase(m, root, "001-alpha", "check", "claude", nothing, convergence="tasks-appended")
     assert outcome_of(result) == ("verify-failed", [("check-no-tasks", [])])
     assert status(m, root)["specs"][0]["state"] == "failed"
+
+
+DECISIONS_MD = "specs/001-alpha/decisions.md"
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("works,commit,expected", [
+    ([write(DECISIONS_MD)], True, ("succeeded", [])),
+    ([write(DECISIONS_MD), append()], True, ("gaps-found", [("report-mismatch", [])])),
+    ([write(DECISIONS_MD), write("src/extra.py")], True,
+     ("verify-failed", [("check-touched-files", ["src/extra.py"])])),
+    ([write("specs/002-beta/decisions.md")], True,
+     ("verify-failed", [("check-touched-files", ["specs/002-beta/decisions.md"])])),
+    ([write(DECISIONS_MD)], False, ("verify-failed", [("uncommitted", [DECISIONS_MD])])),
+    ([nothing], True, ("succeeded", [])),
+    ([lambda root, spec, phase: commit_all(root, "empty")], True, ("verify-failed", [("check-touched-files", [])])),
+])
+def test_a_check_may_change_the_decisions_of_its_own_spec(m, tmp_path, existing, works, commit, expected):
+    root = project_at(m, tmp_path, "check")
+    if existing:
+        write_tree(root, {DECISIONS_MD: "not in the agreed form\n"})
+        commit_all(root)
+        write_state(root, blank_state(attempts=read_state(root)["attempts"], tests=[
+            test_record("001-alpha", hash_of(m, root, "001-alpha"), head=head_of(root))]))
+    result = run_phase(m, root, "001-alpha", "check", "claude", both(*works), commit=commit)
+    assert outcome_of(result) == expected
+
+
+@pytest.mark.parametrize("text", [None, "not in the agreed form\n"])
+def test_an_implement_step_is_not_judged_by_the_decisions(m, tmp_path, text):
+    root = project_at(m, tmp_path, "implement")
+    work = good_work if text is None else both(good_work, write(DECISIONS_MD, text))
+    assert outcome_of(run_phase(m, root, "001-alpha", "implement", work=work)) == ("succeeded", [])
 
 
 def test_findings_are_capped_cleaned_and_parsed(m, tmp_path):
@@ -1628,13 +1620,10 @@ def test_the_script_starts_nothing_but_git_and_the_test_command():
 # ======================================================== test
 
 
-def ready_for_test(tmp_path, name="proj", command=PASS_CMD, extra_specs=None, baseline=True):
+def ready_for_test(tmp_path, name="proj", command=PASS_CMD, extra_specs=None):
     specs = {"001-alpha": {"plan": True, "tasks": (2, 2), "command": command}}
     specs.update(extra_specs or {})
-    root = make_project(tmp_path, name, specs=specs)
-    if not baseline:
-        write_state(root, blank_state())
-    return root
+    return make_project(tmp_path, name, specs=specs)
 
 
 def test_test_must_be_the_next_test(m, tmp_path):
@@ -1649,9 +1638,9 @@ def test_test_refuses_dirty_locked_and_open(m, tmp_path):
     write_tree(root, {"mine.txt": "x"})
     assert drive(m, root, *TEST).json["reason"] == "dirty"
     (root / "mine.txt").unlink()
-    write_state(root, blank_state(baseline=["001-alpha"], attempts=[attempt(1, outcome=None)]))
+    write_state(root, blank_state(attempts=[attempt(1, outcome=None)]))
     assert refused(m, root, "step-open", TEST)["open_step"]["id"] == 1
-    write_state(root, blank_state(baseline=["001-alpha"]))
+    write_state(root, blank_state())
     with hold_lock(root):
         assert drive(m, root, *TEST).json["reason"] == "locked"
 
@@ -1694,7 +1683,10 @@ def test_passing_test_records_every_covered_spec(m, tmp_path):
     assert [t["spec"] for t in tests] == ["001-alpha", "002-beta"]
     assert all(t["exit_code"] == 0 and t["head"] == head_of(root) for t in tests)
     assert list(tests[0]) == ["spec", "tasks_hash", "command", "exit_code", "head", "at"]
-    assert status(m, root)["next"]["spec"] == "003-gamma"
+    # A passed test is not enough, also for a spec that was finished before sdd-drive was first used.
+    data = status(m, root)
+    assert (data["next"]["spec"], data["next"]["phase"]) == ("001-alpha", "check")
+    assert [row["state"] for row in data["specs"][:2]] == ["implementing", "implementing"]
 
 
 def test_failing_test_records_only_the_spec_and_counts(m, tmp_path):
@@ -1795,7 +1787,7 @@ def test_a_leftover_holder_file_counts_only_while_the_lock_is_held(m, tmp_path):
     assert (data["locked"], data["holder"], data["own_dir"], data["dirty"]) == (False, None, "ours", [])
     with hold_lock(root):
         assert status(m, root)["holder"] == RUNNING
-        for argv in (START, FINISH, TEST, ["keep-plan", "--spec", "001-alpha"], ["clear"], ["abandon", "--id", "1"]):
+        for argv in (START, FINISH, TEST, ["abandon", "--id", "1"]):
             refusal = drive(m, root, *argv).json
             assert (refusal["reason"], refusal["holder"]) == ("locked", RUNNING), argv
     assert drive(m, root, *TEST).json["passed"] is True  # overwrites the leftover, then removes it
@@ -1819,13 +1811,6 @@ def test_the_holder_is_null_when_it_cannot_be_told(m, tmp_path, content):
         assert refusal["reason"] == "locked" and refusal["holder"] is None
 
 
-def test_clear_removes_a_leftover_holder_file(m, tmp_path):
-    root = ready_for_test(tmp_path)
-    write_tree(root, {RUN_REL: json.dumps(RUNNING)})
-    assert drive(m, root, "clear").json["cleared"] is True
-    assert not (root / RUN_REL).exists()
-
-
 @pytest.mark.parametrize("first,second", [("agy", "claude"), ("claude", "agy")])
 def test_a_step_one_agent_completed_is_not_done_again_by_the_other(m, tmp_path, first, second):
     root = make_project(tmp_path, specs={"001-alpha": {}})
@@ -1837,12 +1822,12 @@ def test_a_step_one_agent_completed_is_not_done_again_by_the_other(m, tmp_path, 
     assert [a["agent"] for a in read_state(root)["attempts"]] == [first, second, second, second]
 
 
-# ======================================================== completion and the existing baseline
+# ======================================================== completion
 
 
-def checked_spec(tmp_path, baseline=(), **state_changes):
+def checked_spec(tmp_path, **state_changes):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (2, 2)}, "002-beta": {}})
-    write_state(root, blank_state(baseline=baseline, **state_changes))
+    write_state(root, blank_state(**state_changes))
     return root
 
 
@@ -1869,7 +1854,16 @@ def test_passed_test_at_current_hash_and_head_needs_check(m, tmp_path):
     row = first_row(m, root)
     assert (row["state"], row["next_phase"]) == ("implementing", "check")
     nxt = status(m, root)["next"]
-    assert (nxt["action"], nxt["phase"], nxt["hints"]["check_failures"]) == ("start", "check", 0)
+    assert (nxt["action"], nxt["phase"]) == ("start", "check")
+
+
+def test_a_spec_that_was_finished_by_hand_needs_a_test_and_a_check(m, tmp_path):
+    """Without any record it is judged like every other spec, and it comes before the newer ones."""
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (2, 2)}, "002-beta": {}})
+    assert status(m, root)["next"]["action"] == "test"
+    assert drive_on(m, root, stop_after=2) == [("001-alpha", "test"), ("001-alpha", "check")]
+    assert first_row(m, root)["state"] == "done"
+    assert status(m, root)["next"]["spec"] == "002-beta"
 
 
 def test_new_commit_after_the_test_needs_a_new_test(m, tmp_path):
@@ -1912,17 +1906,6 @@ def test_failed_last_test_is_failed_state(m, tmp_path):
     assert (row["state"], row["next_phase"], row["failures"]) == ("failed", "test", {"test": 1})
 
 
-def test_baseline_needs_only_a_test_at_the_current_hash(m, tmp_path):
-    root = checked_spec(tmp_path, baseline=["001-alpha"])
-    row = first_row(m, root)
-    assert (row["state"], row["next_phase"], row["baseline"]) == ("implementing", "test", True)
-    old_head = "0" * 40
-    write_state(root, blank_state(baseline=["001-alpha"],
-                                  tests=[test_record("001-alpha", hash_of(m, root, "001-alpha"), head=old_head)]))
-    row = first_row(m, root)
-    assert (row["state"], row["next_phase"]) == ("done", None)
-
-
 def test_test_takes_no_leftovers(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (2, 2)}})
     write_tree(root, {"half.txt": "x"})
@@ -1930,88 +1913,6 @@ def test_test_takes_no_leftovers(m, tmp_path):
     write_state(root, blank_state(attempts=[left]))
     assert status(m, root)["leftovers"] is False
     refused(m, root, "dirty", TEST, dirty=["half.txt"])
-
-
-def test_baseline_never_has_next_phase_check(m, tmp_path):
-    root = checked_spec(tmp_path, baseline=["001-alpha"])
-    for record in ([], [test_record("001-alpha", hash_of(m, root, "001-alpha"), head=head_of(root))]):
-        write_state(root, blank_state(baseline=["001-alpha"], tests=record))
-        assert first_row(m, root)["next_phase"] != "check"
-
-
-def test_baseline_with_an_implement_attempt_follows_the_normal_rules(m, tmp_path):
-    root = checked_spec(tmp_path, baseline=["001-alpha"])
-    write_state(root, blank_state(baseline=["001-alpha"], attempts=[attempt(1, phase="implement")],
-                                  tests=[test_record("001-alpha", hash_of(m, root, "001-alpha"), head=head_of(root))]))
-    row = first_row(m, root)
-    assert (row["baseline"], row["next_phase"]) == (False, "check")
-
-
-def test_after_clear_there_is_no_baseline(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (2, 2)}})
-    assert first_row(m, root)["baseline"] is True
-    assert drive(m, root, "clear").json == {"cleared": True, "baseline_reset": True}
-    state = read_state(root)
-    assert (state["baseline"], state["baseline_reset"]) == ([], True)
-    assert first_row(m, root)["baseline"] is False
-    assert drive(m, root, *TEST).json["passed"] is True
-    assert first_row(m, root)["next_phase"] == "check"
-
-
-def test_first_status_matches_the_written_baseline(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 1)},
-                                         "002-beta": {"plan": True, "tasks": (1, 1)},
-                                         "003-gamma": {"plan": True, "tasks": (1, 0)}})
-    before = [r["baseline"] for r in status(m, root)["specs"]]
-    assert drive(m, root, *TEST).json["covers"] == ["001-alpha", "002-beta"]
-    assert read_state(root)["baseline"] == ["001-alpha", "002-beta"]
-    assert [r["baseline"] for r in status(m, root)["specs"]] == before == [True, True, False]
-    assert [r["state"] for r in status(m, root)["specs"]] == ["done", "done", "tasked"]
-
-
-# ======================================================== clear
-
-
-def test_clear_writes_an_empty_record(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 1)}})
-    write_state(root, blank_state(baseline=["001-alpha"], attempts=[attempt(1)]))
-    folder = root / ".specify/sdd-drive"
-    for name in ("cancel", "batches.json", "plan-handover.json", "open-step.json", "brief.md", ".state.json.x.tmp",
-                 ".cancel.y.tmp", ".brief.md.z.tmp"):
-        (folder / name).write_bytes(b"")
-    assert status(m, root)["own_dir"] == "ours"
-    result = drive(m, root, "clear")
-    assert result.code == 0 and result.json == {"cleared": True, "baseline_reset": True}
-    assert read_state(root) == blank_state(baseline=[], baseline_reset=True)
-    assert sorted(p.name for p in folder.iterdir()) == [".gitignore", "lock", "state.json"]
-    assert status(m, root)["specs"][0]["baseline"] is False
-    assert drive(m, root, "clear").json == {"cleared": True, "baseline_reset": True}
-
-
-def test_clear_works_when_the_record_is_unreadable_and_creates_gitignore(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {}})
-    folder = root / ".specify/sdd-drive"
-    folder.mkdir(parents=True)
-    (folder / "state.json").write_bytes(b"{broken")
-    (folder / "open-step.json").write_bytes(b"{broken")
-    assert drive(m, root, "status").json["reason"] == "state-unreadable"
-    assert drive(m, root, "clear").code == 0
-    assert (folder / ".gitignore").read_bytes() == OWN_GITIGNORE and not (folder / "open-step.json").exists()
-    assert status(m, root)["next"]["action"] == "start"
-
-
-def test_clear_refuses_an_open_step_the_lock_and_a_conflict(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {}})
-    start_step(m, root, "001-alpha", "plan")
-    before = tree_snapshot(root)
-    refused(m, root, "step-open", ["clear"])
-    assert tree_snapshot(root) == before
-    with hold_lock(root):
-        assert drive(m, root, "clear").json["reason"] == "locked"
-    (root / ".specify/sdd-drive/mine.txt").write_bytes(b"x")
-    before = tree_snapshot(root)
-    assert drive(m, root, "clear").json["reason"] == "conflict"
-    assert tree_snapshot(root) == before
 
 
 # ======================================================== every spec, in number order
@@ -2085,11 +1986,10 @@ def abandon(m, root: Path, id: int) -> Result:
 
 def test_an_open_step_blocks_every_command_until_it_ends(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (3, 0)}})
-    opened = start_step(m, root, "001-alpha", "implement", "agy", "gemini").json
-    for argv in (START, changed_argv(START, phase="implement"), TEST,
-                 ["keep-plan", "--spec", "001-alpha"], ["clear"]):
+    opened = start_step(m, root, "001-alpha", "implement", "agy").json
+    for argv in (START, changed_argv(START, phase="implement"), TEST):
         shown = refused(m, root, "step-open", argv)["open_step"]
-        assert shown == {key: opened[key] for key in ("id", "spec", "phase", "agent", "model", "reason", "started_at")}
+        assert shown == {key: opened[key] for key in ("id", "spec", "phase", "agent", "started_at")}
     for argv in (["finish", "--id", "7", "--status", "completed", "--summary", "s"], ["abandon", "--id", "7"]):
         assert refused(m, root, "no-open-step", argv)["open_step"]["id"] == 1
     assert abandon(m, root, 1).code == 0
@@ -2110,10 +2010,9 @@ def test_abandon_keeps_the_changes_and_counts_no_failure(m, tmp_path, agent):
     assert 0 <= data.pop("duration_seconds") < 60
     left = [TASKS_MD, "src/half.py"]
     assert data == {
-        "id": 1, "spec": "001-alpha", "phase": "implement", "agent": agent, "model": "sonnet",
-        "reason": "Mechanical work.", "outcome": "abandoned", "counts_as_failure": False, "summary": None,
+        "id": 1, "spec": "001-alpha", "phase": "implement", "agent": agent, "outcome": "abandoned", "counts_as_failure": False, "summary": None,
         "failure": None, "problems": [], "convergence": None, "findings": None, "findings_total": None,
-        "plan_input": None, "dirty": left,
+        "dirty": left,
         "state_after": {"state": "implementing", "next_phase": "implement", "tasks_total": 3, "tasks_open": 2}}
     assert (without_own(root), head_of(root)) == (before, start_head)
     assert sorted(p.name for p in (root / ".specify/sdd-drive").iterdir()) == [".gitignore", "lock", "state.json"]
@@ -2142,17 +2041,14 @@ def test_abandon_lists_what_no_step_may_do(m, tmp_path):
     assert read_state(root)["attempts"][-1]["problems"] == data["problems"]
 
 
-@pytest.mark.parametrize("name", ["open-step.json", "plan-inputs.json"])
-def test_abandon_works_when_another_record_is_damaged(m, tmp_path, name):
+def test_abandon_works_when_the_snapshot_is_damaged(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     start_step(m, root, "001-alpha", "plan")
-    (root / ".specify/sdd-drive" / name).write_bytes(b"{broken")
+    (root / ".specify/sdd-drive/open-step.json").write_bytes(b"{broken")
     write_tree(root, {"specs/001-alpha/spec.md": "changed\n"})
-    assert finish_step(m, root).json["reason"] in ("snapshot-unreadable", "state-unreadable")
+    assert finish_step(m, root).json["reason"] == "snapshot-unreadable"
     data = abandon(m, root, 1).json
-    codes = [] if name == "open-step.json" else ["protected-changed"]
-    assert (data["outcome"], [p["code"] for p in data["problems"]]) == ("abandoned", codes)
-    assert data["plan_input"] == (None if name == "open-step.json" else [])
+    assert (data["outcome"], data["problems"]) == ("abandoned", [])
 
 
 def test_abandon_without_git(m, tmp_path):
@@ -2206,7 +2102,6 @@ def test_a_changed_branch_is_restored_by_the_next_start(m, tmp_path):
 
 def test_own_folder_check_retries_a_gitignore_being_replaced_on_windows(drive_module, tmp_path, monkeypatch):
     m = drive_module
-    m.load_grill()
     root = make_project(tmp_path, specs={"001-alpha": {}})
     write_state(root, blank_state())
     real_read_bytes = Path.read_bytes

@@ -465,7 +465,6 @@ def entries(bot, commit: str, paths) -> dict[str, list[str]]:
 def test_the_records_tell_what_the_documents_brought_and_where_main_got_it(bot, method):
     bot.github.method = method
     wanted = documents(bot)
-    del wanted["specs/002-new/plan-input.md"]  # it would stop the steps
     commit = bot.commit_source(wanted)
     bot.ok("handover")
     bot.ok("docs")
@@ -497,7 +496,7 @@ def register_every_step(bot) -> None:
 
     def registered(spec: str, phase: str = "implement") -> int:
         step = start(spec, phase)
-        bot.ok("dispatch", "--step", str(step), "--session", f"s{step}")
+        bot.ok("dispatch", "--step", str(step), "--session", f"s{step}", "--model", "sonnet", "--reason", "Work.")
         return step
 
     bot.start = registered
@@ -2182,26 +2181,18 @@ def drop_and_hand_over_again(bot, files: dict[str, str]) -> None:
 
 
 @pytest.mark.parametrize("end", [merge_and_reopen, drop_and_hand_over_again])
-@pytest.mark.parametrize("kind, name, text", [
-    ("checklist", "checklists/a.md", "# A\n\n- [ ] CHK001 Is it clear?\n"),
-    ("plan-input", "plan-input.md", "# Plan input\n\n- [constraint] 只使用標準函式庫\n"),
-], ids=["checklist", "plan-input"])
-def test_an_answer_about_open_items_does_not_count_for_the_next_implementation(bot, monkeypatch, kind, name, text, end):
+def test_an_answer_about_open_items_does_not_count_for_the_next_implementation(bot, monkeypatch, end):
     """The file is the same as before, but the maintainer has to be asked again."""
-    action = "checklists" if kind == "checklist" else kind
+    action, kind = "checklists", "checklist"
     drive = bot.drive
     monkeypatch.setattr(bot, "drive", lambda *args: drive(*args, *(["--ignore-checklists"] if args[0] == "start" else [])))
-    files = {f"{FOLDER}/{name}": text}
+    files = {f"{FOLDER}/checklists/a.md": "# A\n\n- [ ] CHK001 Is it clear?\n"}
     bot.commit_source(files, push=True)
     bot.ok("handover")
     bot.answered(kind, text="照做")
     covers = bot.events("question")[-1]["covers"]
     assert bot.ok("status")["answer"]["text"] == "照做"
-    if kind == "plan-input":
-        bot.drive("keep-plan", "--spec", "001-alpha")
     end(bot, files)
-    if kind == "plan-input":  # sdd-drive has no record any more that the items were left out
-        (bot.workspace / ".specify" / "sdd-drive" / "plan-inputs.json").unlink()
     bot.ok("handover")
     bot.ok("sync")
     status = bot.ok("status")
@@ -2498,6 +2489,7 @@ def test_every_action_of_the_contract_is_reached_by_a_test():
     table = contract.split("## status 的 `action`", 1)[1].split("## PR", 1)[0]
     actions = {name for line in table.splitlines() if line.startswith("| `") and not line.startswith("| `action`")
                for name in re.findall(r"`([a-z-]+)`", line.split("|")[1])}
+    actions.remove("plan-input")  # removed by specs/028-sdd-drive-trim
     assert len(actions) > 15
     tests = "".join((REPO_ROOT / "tests" / "unit" / name).read_text(encoding="utf-8")
                     for name in ("test_supervise.py", "test_supervise_git.py"))

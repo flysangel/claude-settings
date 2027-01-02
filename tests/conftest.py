@@ -932,8 +932,7 @@ class Bot:
 
     def start(self, spec: str, phase: str = "implement") -> int:
         """Register a step in the clone; its ID."""
-        return self.drive("start", "--spec", spec, "--phase", phase, "--agent", "claude", "--model", "sonnet",
-                          "--reason", "Work.")["id"]
+        return self.drive("start", "--spec", spec, "--phase", phase, "--agent", "claude")["id"]
 
     def finish(self, step: int, *more: str) -> dict:
         return self.drive("finish", "--id", str(step), "--status", "completed", "--summary", "Done.", *more)
@@ -975,9 +974,8 @@ class Bot:
 def make_bot(tmp_path, monkeypatch, uv_folders, drive_script):
     """Factory: a Bot whose project has these specs on main, {name: "spec", "tasks" or "done"}. One per test."""
     home = tmp_path / "bot-home"
-    for skill in ("sdd-drive", "sdd-grill"):
-        shutil.copytree(REPO_ROOT / "claude" / "skills" / skill, home / ".claude" / "skills" / skill,
-                        ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO_ROOT / "claude" / "skills" / "sdd-drive", home / ".claude" / "skills" / "sdd-drive",
+                    ignore=shutil.ignore_patterns("__pycache__"))
     write_tree(home, {"gitconfig": "[user]\n\tname = test\n\temail = test@example.invalid\n[core]\n\tautocrlf = false\n"})
     for name, value in {"HOME": str(home), "USERPROFILE": str(home), "GIT_CONFIG_NOSYSTEM": "1",
                         "GIT_CONFIG_GLOBAL": str(home / "gitconfig"), **uv_folders}.items():

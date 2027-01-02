@@ -1,4 +1,4 @@
-"""Unit tests for the work brief of claude/skills/sdd-drive/scripts/sdd_drive.py (spec 019).
+"""Unit tests for the work brief of claude/skills/sdd-drive/scripts/sdd_drive.py (specs 019 and 028).
 
 The contract is specs/019-sdd-drive-slim/contracts/cli.md, the section on brief.md (items 1-5, 7 and 8), with the
 protected files and the report of data-model.md, sections 2 and 3. The fake projects and the isolation of HOME and git
@@ -14,8 +14,9 @@ import pytest
 
 from conftest import write_tree
 from test_sdd_drive import (  # noqa: F401  (drive_env and drive_module are fixtures)
-    AGENTS, FAILED, SKILL_DIRS, add_spec, attempt, drive_env, drive_module, finish_step, make_project, read_state,
-    run_phase, start_step,
+    AGENTS, FAILED, SKILL_DIRS, add_spec, attempt, blank_state, commit_all, drive_env, drive_module, finish_step,
+    good_work, hash_of, head_of, make_project, read_state, run_phase, start_step, state_file, status, test_record,
+    write_state,
 )
 
 SPEC = "001-alpha"
@@ -31,7 +32,6 @@ RESUME = ("First check the current state of the files", "continue from the part 
 
 @pytest.fixture
 def m(drive_module):  # noqa: F811
-    drive_module.load_grill()
     return drive_module
 
 
@@ -43,7 +43,7 @@ def root(tmp_path):
 
 
 def brief(m, root: Path, phase: str, agent: str = "claude", git: bool = True, continues: bool = False) -> str:
-    return m.brief_text(root, attempt(7, SPEC, phase, None, agent=agent, model="sonnet"), git, continues)
+    return m.brief_text(root, attempt(7, SPEC, phase, None, agent=agent), git, continues)
 
 
 def flat(text: str) -> str:
@@ -212,6 +212,72 @@ def test_plan_input_is_handled_item_by_item(m, root, git):
         assert "## Input for the plan" not in brief(m, root, phase, git=git)
 
 
+@pytest.mark.parametrize("text", ["", "# Plan input\n", "a line without a label\n", "\ufeff- [constraint] x"])
+def test_the_form_of_the_plan_input_does_not_matter(m, root, text):
+    write_tree(root, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    usual = brief(m, root, "plan")
+    write_tree(root, {f"{SPEC_PATH}/plan-input.md": text})
+    assert brief(m, root, "plan") == usual and "## Input for the plan" in usual
+
+
+def test_only_a_regular_plan_input_of_this_spec_counts(m, root):
+    before = brief(m, root, "plan")
+    assert "## Input for the plan" not in before
+    write_tree(root, {"specs/002-beta/plan-input.md": PLAN_INPUT, f"{SPEC_PATH}/plan-input.md/a.txt": "a folder"})
+    assert brief(m, root, "plan") == before
+
+
+OTHER_INPUT = "specs/002-beta/plan-input.md"
+
+
+@pytest.mark.parametrize("phase,change", [("plan", "change"), ("tasks", "add"), ("tasks", "delete"),
+                                          ("implement", "change"), ("check", "change")])
+def test_changing_any_plan_input_is_protected_changed(m, tmp_path, phase, change):
+    options = {"plan": {}, "tasks": {"plan": True}, "implement": {"plan": True, "tasks": (1, 0)},
+               "check": {"plan": True, "tasks": (1, 1)}}[phase]
+    project = make_project(tmp_path, specs={SPEC: options, "002-beta": {}})
+    if change != "add":
+        write_tree(project, {OTHER_INPUT: PLAN_INPUT})
+        commit_all(project)
+    if phase == "check":
+        write_state(project, blank_state(attempts=[attempt(1, phase="implement")],
+                                         tests=[test_record(SPEC, hash_of(m, project, SPEC), head=head_of(project))]))
+
+    def work(root: Path, spec: str, phase: str) -> None:
+        good_work(root, spec, phase)
+        if change == "delete":
+            (root / OTHER_INPUT).unlink()
+        else:
+            write_tree(root, {OTHER_INPUT: "- [constraint] Other\n"})
+
+    view = run_phase(m, project, SPEC, phase, work=work)
+    assert view["outcome"] == "verify-failed"
+    assert {"code": "protected-changed", "paths": [OTHER_INPUT]} in view["problems"]
+
+
+@pytest.mark.parametrize("text", ["no label\n", "- [constraint] Changed after the plan\n"])
+def test_a_plan_input_that_is_malformed_or_changed_after_the_plan_stops_nothing(m, tmp_path, text):
+    project = make_project(tmp_path, specs={SPEC: {}})
+    write_tree(project, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    commit_all(project)
+    assert run_phase(m, project, SPEC, "plan")["outcome"] == "succeeded"
+    write_tree(project, {f"{SPEC_PATH}/plan-input.md": text})
+    commit_all(project)
+    data = status(m, project)
+    assert (data["next"]["action"], data["next"]["phase"]) == ("start", "tasks") and "plan_inputs" not in data
+    assert run_phase(m, project, SPEC, "tasks")["outcome"] == "succeeded"
+
+
+def test_the_record_of_applied_items_is_removed_by_the_first_write(m, tmp_path):
+    project = make_project(tmp_path, specs={SPEC: {}})
+    write_state(project, blank_state())
+    old = state_file(project).with_name("plan-inputs.json")
+    old.write_bytes(b"{whatever it holds")
+    assert status(m, project)["own_dir"] == "ours" and old.exists()  # status writes nothing
+    assert start_step(m, project, SPEC, "plan").code == 0
+    assert not old.exists()
+
+
 # ======================================================== item 7: continuing
 
 
@@ -281,7 +347,47 @@ def test_plain_english_without_paths_or_agent_specifics(m, root, agent, phase, g
     assert not re.search(r"\b(opus|sonnet|haiku|fable|gemini|gpt)\b", text, re.IGNORECASE)
     assert "{" not in text and "}" not in text
     assert "\r" not in text and text.endswith("\n")
+    if phase == "implement":
+        text = text.replace(decisions_section(text), "")  # its format has fixed Chinese words
     assert not re.search("[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]", text)
+
+
+# ======================================================== decisions of the executor (spec 028)
+
+
+DECISIONS = "## Decisions of your own"
+
+
+def decisions_section(text: str) -> str:
+    return text.split(DECISIONS + "\n")[1].split("\n## Parallel tasks")[0]
+
+
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("phase", PHASES)
+def test_only_implement_asks_for_the_record_of_decisions(m, root, phase, git):
+    text = brief(m, root, phase, git=git)
+    assert (DECISIONS + "\n" in text) is (phase == "implement")
+    assert ("decisions.md" in text) is (phase == "implement")
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_the_record_names_its_file_its_categories_and_its_format(m, root, git):
+    section = decisions_section(brief(m, root, "implement", git=git))
+    assert f"{SPEC_PATH}/decisions.md" in section
+    assert re.findall(r"^   - ([A-Z]):", section, re.MULTILINE) == list("ABCDEFG")
+    for fixed in ("# 自行決定的事項", "## D001 [B] ", "- 決定：", "- 檔案：", "- 文件的空白：", "- 比較過的做法：", "- 理由：",
+                  "沒有比較過其他做法", "沒有自行決定的事項。"):
+        assert fixed in section, fixed
+    assert ("ommit" in section) is git
+    assert max(len(line) for line in section.split("\n")) <= 120
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_a_subagent_reports_its_decisions_and_the_executor_records_them(m, root, git):
+    section = parallel_section(brief(m, root, "implement", git=git))
+    has(section, f"Do not write {SPEC_PATH}/decisions.md", "in your report instead. When you are done, report the files you changed",
+        f"write the decisions it reported into {SPEC_PATH}/decisions.md yourself")
+    assert ("in the same commit as the task" in flat(section)) is git
 
 
 # ======================================================== start writes this text

@@ -47,7 +47,7 @@ NO_PUSH = "no-push://only-the-supervisor-pushes"  # the push address of the clon
 SOURCE_REF = "refs/agent-settings/source"  # the commit the maintainer handed over
 PUT_ASIDE = "refs/agent-settings/put-aside/"  # <branch>/<short commit>: work that was given up is kept here
 
-RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
+RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist",
              "usage-or-repeated-failure", "merge-confirmation")
 KINDS = ("decision", *RED_LINES)
 ABOUT_A_SPEC = ("decision", "usage-or-repeated-failure")  # questions that always belong to one spec
@@ -163,8 +163,8 @@ def drive_path() -> Path:
 
 
 def drive():
-    """The deployed sdd_drive.py as a module, with sdd-grill's loaded. Used for its lists and the forms of its files;
-    its commands are always run as the command line."""
+    """The deployed sdd_drive.py as a module. Used for its lists, its checks and the forms of its files; its commands
+    are always run as the command line."""
     path = drive_path()
     if path not in _drive:
         keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
@@ -172,19 +172,12 @@ def drive():
             spec = importlib.util.spec_from_file_location(f"_supervise_sdd_drive_{len(_drive)}", path)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            usable = module.load_grill() is not None
         except Exception:
-            usable = False
+            raise Failure("dependency", "the deployed sdd-drive skill")
         finally:
             sys.dont_write_bytecode = keep
-        if not usable:
-            raise Failure("dependency", "the deployed sdd-drive or sdd-grill skill")
         _drive[path] = module
     return _drive[path]
-
-
-def grill():
-    return drive().G()
 
 
 # ------------------------------------------------------------------ texts
@@ -201,7 +194,7 @@ def is_private(text: str, folders: list[Path]) -> bool:
 
 def check_text(text: str, folders: list[Path]) -> None:
     """Every text that the bot writes, and everything that goes to the maintainer or to GitHub."""
-    if grill().looks_like_secret(text):
+    if drive().looks_like_secret(text):
         raise Failure("secret")
     if is_private(text, [*folders, Path.home()]):
         raise Failure("private")
@@ -462,18 +455,18 @@ def specs_at(repo: Path, revision: str) -> dict[str, bool]:
     """Every spec folder at a commit, and whether all its tasks are checked."""
     names = (git_try(repo, "ls-tree", "-r", "-z", "--name-only", revision, "--", "specs/") or "").split("\0")
     folders = {name.split("/")[1] for name in names if name.count("/") >= 2}
-    folders = {name for name in folders if grill().spec_number(name) is not None}
+    folders = {name for name in folders if drive().spec_number(name) is not None}
     tasks = blobs(repo, revision, [f"specs/{name}/tasks.md" for name in sorted(folders)])
     result = {}
     for name in folders:
-        text = grill().normalize_newlines(tasks.get(f"specs/{name}/tasks.md", b"")).decode("utf-8", "replace")
+        text = drive().normalize_newlines(tasks.get(f"specs/{name}/tasks.md", b"")).decode("utf-8", "replace")
         entries = drive().task_entries(text)
         result[name] = bool(entries) and all(checked for _, checked in entries)
     return result
 
 
 def in_number_order(names) -> list[str]:
-    return sorted(names, key=lambda name: (int(grill().spec_number(name).replace("-", "")), name))
+    return sorted(names, key=lambda name: (int(drive().spec_number(name).replace("-", "")), name))
 
 
 SPECKIT_SKILL = re.compile(r"\.(?:claude|agents)/skills/speckit-[^/]+/")
@@ -487,9 +480,9 @@ def is_document(path: str, wanted) -> bool:
     if SPECKIT_SKILL.match(path):
         return True
     parts = path.split("/")
-    if len(parts) < 3 or parts[0] != "specs" or grill().spec_number(parts[1]) is None or not wanted(parts[1]):
+    if len(parts) < 3 or parts[0] != "specs" or drive().spec_number(parts[1]) is None or not wanted(parts[1]):
         return False
-    return parts[2] == "checklists" if len(parts) > 3 else parts[2] in ("spec.md", grill().PLAN_INPUT_NAME)
+    return parts[2] == "checklists" if len(parts) > 3 else parts[2] in ("spec.md", drive().PLAN_INPUT_NAME)
 
 
 def changed_files(repo: Path) -> list[str]:
@@ -612,8 +605,8 @@ def facts_of(work: Work, kind: str, spec: str | None) -> dict | None:
             **head, "decisions": [e["id"] for e in own_decisions(work.events, spec)] if spec else []}
     if spec and kind == "spec-change":
         return situation(work, spec)
-    if spec and kind in ("checklist", "plan-input"):
-        place = f"specs/{spec}/" + ("checklists/" if kind == "checklist" else grill().PLAN_INPUT_NAME)
+    if spec and kind == "checklist":
+        place = f"specs/{spec}/checklists/"
         return {"files": {path: list(entry) for path, entry in tree_entries(work.need_workspace(), "HEAD").items()
                           if path.startswith(place)}}
     return None
@@ -770,7 +763,7 @@ def added_secrets(clone: Path, old: str, new: str) -> list[dict]:
     for line in done.stdout.decode("utf-8", "replace").split("\n"):
         if removed or added:  # inside a hunk, where a line may look like a header
             if line.startswith("+"):
-                if grill().looks_like_secret(line[1:]):
+                if drive().looks_like_secret(line[1:]):
                     found.append({"path": drive().clean_path(path), "line": number})
                 number += 1
                 added -= 1
@@ -900,10 +893,10 @@ def command_dispatch(work: Work, options) -> dict:
     if not step or step["id"] != options.step:
         raise Failure("not-ready", "this is not the open step of sdd-drive")
     session = session_id(options.session)
-    work.check(session)
+    work.check(session, options.model, options.reason)
     return {"event": work.add_once("dispatch", ("step", "started_at", "spec", "phase"), spec=step["spec"],
                                    phase=step["phase"], step=step["id"], started_at=step["started_at"],
-                                   agent=step["agent"], model=step["model"], session=session, reason=step["reason"])}
+                                   agent=step["agent"], model=options.model, session=session, reason=options.reason)}
 
 
 # ------------------------------------------------------------------ the documents of a handover
@@ -923,7 +916,7 @@ def in_progress(work: Work) -> list[str]:
     clone, delivery = work.workspace, open_delivery(work.events)
     delivered = {delivery["spec"]} - {None} if delivery else set()
     names = git(clone, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/").splitlines()
-    branches = {name for name in names if grill().spec_number(name) is not None} - delivered
+    branches = {name for name in names if drive().spec_number(name) is not None} - delivered
     finished = specs_at(clone, f"origin/{MAIN}") if branches else {}
     return in_number_order(delivered | {name for name in branches if not finished.get(name)
                                         or git(clone, "rev-list", f"origin/{MAIN}..refs/heads/{name}")})
@@ -1173,7 +1166,7 @@ def command_sync(work: Work, options) -> dict:
     head, under_way = to_main(clone), in_progress(work)
     for line in git(clone, "for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/heads/").splitlines():
         tip, name = line.split(" ", 1)
-        if grill().spec_number(name) is not None and name not in under_way:
+        if drive().spec_number(name) is not None and name not in under_way:
             # Finished on main and without commits of its own: a later step would start from this old commit.
             git(clone, "update-ref", "-d", f"refs/heads/{name}", tip)
     return {"branch": MAIN, "head": head}
@@ -1198,7 +1191,7 @@ def is_protected(path: str, spec: str) -> bool:
     parts = path.split("/")
     if parts[0] != "specs" or len(parts) < 3:
         return False
-    return parts[1] != spec or parts[2] in ("spec.md", "checklists", grill().PLAN_INPUT_NAME)
+    return parts[1] != spec or parts[2] in ("spec.md", "checklists", drive().PLAN_INPUT_NAME)
 
 
 def check_results(pull: dict) -> list[tuple[str, str]]:
@@ -1451,7 +1444,7 @@ def describe_spec(work: Work, spec: str, tip: str) -> tuple[str, str]:
     """(title, description) of the pull request of a spec."""
     # From the commit, not the folder: after an interrupted merge another branch may be checked out.
     path = f"specs/{spec}/spec.md"
-    text = grill().normalize_newlines(blobs(work.workspace, tip, [path]).get(path, b"")).decode("utf-8", "replace")
+    text = drive().normalize_newlines(blobs(work.workspace, tip, [path]).get(path, b"")).decode("utf-8", "replace")
     heading = drive().first_heading(text) or spec
     test, events = last_test(work.workspace, spec), work.events
     result = ["沒有紀錄"] if test is None else [
@@ -1795,8 +1788,6 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None,
     if refused:
         nothing = sdd.get("reason") == "no-specs" and not work.handover["specs"] and not under_way
         return "final-report" if nothing else "blocked", None
-    if nxt.get("action") == "plan-input":
-        return "plan-input", None
     if spec and not in_range(work, spec) and not specs_at(clone, f"origin/{MAIN}").get(spec):
         return "not-handed-over-spec", None
     if delivery is not None and spec != delivery["spec"]:
@@ -1814,7 +1805,7 @@ def to_decide(work: Work, under_way: dict[str, dict]) -> str | None:
         work, spec, "spec-version", branch_tip(work.workspace, spec))), None)
 
 
-ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input", "spec-changed": "spec-change"}  # the kind of question about an action
+ASKED_ABOUT = {"checklists": "checklist", "spec-changed": "spec-change"}  # the kind of question about an action
 
 
 def latest_decision(work: Work, action: str, spec: str | None) -> dict | None:
@@ -2052,7 +2043,7 @@ def make_parser() -> Parser:
         target(command(name))
     sub = command("dispatch")
     sub.add_argument("--step", required=True, type=positive)
-    text(sub, "--session")
+    text(sub, "--session", "--model", "--reason")
     sub = command("judge")
     target(sub)
     sub.add_argument("--item", required=True, choices=("platforms", "leftovers", "acceptance", "risk"))

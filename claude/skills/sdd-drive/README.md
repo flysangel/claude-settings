@@ -31,15 +31,12 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 | `finish` | 驗收未結束的步驟並記錄結果 |
 | `abandon` | 放棄未結束的步驟，保留所有變更 |
 | `test --spec <dir> --agent claude\|agy` | 親自執行該 spec 的測試並記錄結果 |
-| `keep-plan` | 記下 `plan-input.md` 的變動不需要重做 plan |
-| `clear` | 清除紀錄 |
 
 ## 前置需求
 
 - 專案已導入 Spec Kit（`/sdd-init`），且有 `speckit-plan`、`speckit-tasks`、`speckit-implement`、
   `speckit-converge` 四個 skill。Claude 與 agy 兩家至少一家完整，且執行步驟的那一家必須完整；缺少時執行 `/sdd-update`。
 - 已有 spec（`/sdd-grill` 或 `/sdd-rebuild` 產生）。
-- 同時部署 `sdd-grill`：腳本載入它的 Spec Kit 狀態判定與機密樣式。
 - `uv` 與 `git`。腳本以 `uv run` 執行，只用 Python 標準函式庫。
 
 ## 什麼算「完成」
@@ -47,14 +44,13 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 - 任務全部勾選、測試通過，而且對照檢查沒有找到漏做。plan 或 tasks 若只是未填寫的範本，不算已產生。
 - 驗收只看檔案、git 與步驟開始時的快照，不採信執行者的說法。測試指令取自該 spec 的 plan.md 的
   `**Testing**:` 行，由腳本親自執行。
-- **既有的基準**：本 skill 第一次在這個專案寫入紀錄時，任務已經全部勾選的 spec 是既有的基準，只需要測試通過，
-  不做對照檢查（你想驗證時可以自己執行）。之後若在它的 tasks.md 加了新任務並由本 skill 補做，
-  就改為需要測試與對照檢查。
+- 完成的定義對所有 spec 相同。部署本版後，沒有對照檢查紀錄的舊 spec 會變成未完成並排在前面；
+  第一次宣布時會列出將處理的 spec。
 
 ## 技術內容
 
 整個專案的限制寫在 constitution；單一功能的限制與非限制寫在 `specs/<name>/plan-input.md`（由 `/sdd-grill` 或
-`/sdd-rebuild` 產生，可以直接修改，不得含密碼、金鑰、權杖等機密值）：
+`/sdd-rebuild` 產生，可以直接修改，不得含密碼、金鑰、權杖等機密值）。格式如下：
 
 ```markdown
 # Plan input
@@ -64,23 +60,14 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 ```
 
 一行一項，以 `[constraint]` 或 `[not-a-constraint]` 開頭；縮排兩個以上空白的下一行接續該項。
-可以有空白行、`#` 標題與 `<!-- -->` 註解；其他任何一行都是問題。
+可以有空白行、`#` 標題與 `<!-- -->` 註解。腳本不檢查格式，也不因此停止；有無法判讀的內容時由 plan 的執行者處理。
 
 - 每個 plan 執行者收到該檔的全部項目：`[constraint]` 必須遵守，`[not-a-constraint]` 只供參考，並在 research.md
   逐項寫下如何處理。任何執行者都不得修改這個檔案。
 - 限制做不到或互相衝突（含與 constitution、spec 衝突）時不改用其他作法：以失敗停止，寫出是哪一項與原因。
 - 沒有這個檔案的 spec，行為不變。
 
-### plan 之後修改或新增項目
-
-已有 plan 的 spec（包括已完成的）若修改或新增了項目，`/sdd-drive` 會停止並列出尚未套用的項目，不算失敗；
-只刪除或重新排列不會停止。兩個選擇：
-
-1. **重做 plan**：你刪除該 spec 的 `plan.md` 與 `tasks.md`（若有）、commit，再輸入 `/sdd-drive`。skill 不會替你刪除。
-2. **維持原樣**（包括 plan 其實已考慮過）：明確告訴主 session，它以 `keep-plan --spec <dir>` 記下後繼續。
-
-`plan-input.md` 有無法判讀的行或疑似機密時也會停止（只指出檔案、行號與原因，不顯示內容），須由你修正，
-`keep-plan` 不接受。你自己以 `/speckit-plan` 產生的 plan 沒有套用紀錄，所以會停一次。
+plan 之後修改 `plan-input.md` 不追蹤也不阻擋；要重做 plan，由你刪除該 spec 的 `plan.md` 與 `tasks.md`（若有）並 commit。
 
 ## 實作前的 checklist
 
@@ -98,7 +85,6 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 
 ## 會在什麼情況停止
 
-- `plan-input.md` 有尚未套用的項目或有問題：見[技術內容](#技術內容)。
 - 開始實作前 checklist 有未勾選的項目：見[上一節](#實作前的-checklist)，不算失敗。
 - 步驟失敗：執行者回報失敗。需求有矛盾時，執行者不修改 spec 或 constitution，而是回報失敗，由你修正。
 - 驗收不符：一次列出全部問題，例如任務沒有勾完、改動了受保護的檔案、換了分支、執行期間有 push、結束時有未提交的變更。
@@ -142,6 +128,25 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 - subagent 的模型不會比執行者更強。
 - 有任務失敗時，等執行中的任務結束、提交完成的部分、不再開始新任務，並回報失敗。
 
+## 自行決定的事項
+
+執行 implement 的 agent 遇到 spec、plan、tasks 與 constitution 都沒有規定、換一個人做可能選不一樣的地方時，
+當下記入 `specs/<name>/decisions.md`（決定、檔案、文件的空白、比較過的做法、理由），隨任務提交，不停下來詢問。
+
+| 類別 | 範圍 |
+|---|---|
+| A | 對需求的解讀 |
+| B | 對外的介面 |
+| C | 保存下來的資料 |
+| D | 機密與權限 |
+| E | 預設值與錯誤處理 |
+| F | 測試的取捨 |
+| G | 內部結構 |
+
+- 它給你閱讀，不是驗收依據。對照檢查步驟改動它不算失敗，但有未提交的變更仍是失敗。
+- `/sdd-drive` 結束或停止時，對本次執行過 implement 或本次完成的每份 spec，依 A-D、E-F、G 的順序以繁體中文全部列出。
+- 沒有這個檔案時寫明沒有紀錄、屬於異常；不補寫，也不算步驟失敗。
+
 ## 權限確認
 
 依執行本 skill 那一家的權限設定（Claude 的 subagent 沿用主 session 的設定）；跳出確認時需要你回應，否則流程停在那裡。
@@ -150,12 +155,12 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 
 - 每份 spec 在名稱等於其資料夾名稱的分支上進行；分支不存在時從目前的 HEAD 建立，所以後一份疊在前一份之上。
   分支已存在且分岔時停止，不合併、不重設。
-- commit 由執行者進行；本 skill 與主 session 都不 commit、不 push。
-- 步驟執行期間的 push 會判為失敗。全部完成後請你自己 push，並確認兩個平台的 CI 與 tasks.md 的 Notes 中需要你親自做的項目。
+- commit 由執行者進行；本 skill 與主 session 都不 commit、不 push、不開 PR。
+- 步驟執行期間的 push 會判為失敗。全部完成後由維護者接手：push，並確認兩個平台的 CI 與 tasks.md 的 Notes 中需要你親自做的項目。
 
 ## 模型的選擇
 
-每次登記步驟前，主 session 依步驟與該 spec 的規模選模型，並寫一句理由。不一律使用最強的模型。預設如下：
+每次登記步驟前，主 session 依步驟與該 spec 的規模選模型，不記錄。不一律使用最強的模型。預設如下：
 
 | 步驟 | Claude | agy |
 |---|---|---|
@@ -170,8 +175,7 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 
 | 檔案 | 用途 |
 |---|---|
-| `state.json` | 每個步驟的執行者、模型、理由與結果，測試紀錄，既有的基準 |
-| `plan-inputs.json` | 各 spec 的 plan 已套用、以及你決定維持原樣的項目，只存雜湊、不含內容 |
+| `state.json` | 每個步驟的執行者與結果、測試紀錄（schema 3） |
 | `open-step.json` | 未結束步驟開始時的快照，供驗收使用 |
 | `test-run.json` | 測試執行期間記下由哪一家、哪份 spec、何時開始，供顯示佔用者 |
 | `brief.md` | 未結束步驟的工作說明 |
@@ -179,15 +183,14 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 | `.gitignore` | 固定內容，讓整個資料夾不入庫 |
 
 - `open-step.json` 與 `brief.md` 在步驟結束或放棄時刪除；`test-run.json` 在測試結束時刪除。
-- 要重設紀錄時請說「清除紀錄」，由 `clear` 處理；有未結束的步驟時須先放棄。`clear` 之後沒有任何 spec 是既有的基準，
-  已完成的 spec 會各再測試與對照檢查一次。`plan-inputs.json` 可讀取時保留，無法讀取時移除（之後可能再停一次）。
-- **不要手動刪除這個資料夾**：下一次執行會重新認定既有的基準，可能把本 skill 做過的 spec 誤當成不需要檢查。
+- 紀錄無法讀取（`state-unreadable`）時，腳本指出欄位位置，不改動任何檔案。確認沒有步驟在執行後，
+  由你自行刪除 `.specify/sdd-drive/`；每份 spec 會再測試與對照檢查一次。agent 不會替你刪除。
 - 本 skill 不讀取、不修改 `.specify/sdd-drive-state.json`（另一個工具的檔案）與 `.specify/.gitignore`。
 
 ## 從舊版沿用
 
-- 舊版紀錄（schema 1）的步驟結果、測試與基準自動轉換，已完成的 spec 不需要重做。
-- 中斷的嘗試視為放棄，不計失敗，從同一步驟重新開始；舊的 session 不沿用。
-- 舊版仍在執行時，新版的寫入指令會被拒絕。
-- 舊版建立的檔案在第一次寫入新格式後移除。
+- schema 2 的紀錄讀取時自動轉換；第一次寫入時存成 schema 3，並刪除不再使用的 `plan-inputs.json`。
+- 轉換時未結束的步驟仍未結束，但快照格式不同、無法驗收，只能放棄後重做。
+- schema 1 的紀錄一律無法讀取（`state-unreadable`）。資料夾內有 schema 1 的檔案（`cancel`、`batches.json`、
+  `plan-handover.json`）時是 `conflict`，不讀取也不寫入。
 - 移除的功能：自行啟動子 session、背景等待、用量上限後自動接續、依用量決定平行數量與逐批紀錄。

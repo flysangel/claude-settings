@@ -1,6 +1,6 @@
 """Rules the SDD skills share so that Claude and agy behave the same (specs/020-sdd-skills-agy/contracts/skills.md).
 
-The wording rules cover sdd-grill, sdd-rebuild and sdd-drive; the deployment check covers all five SDD skills.
+The wording rules cover sdd-grill and sdd-rebuild; the deployment check covers all five SDD skills.
 
 Every test reads the sources under claude/skills/; nothing is deployed and no model is started.
 """
@@ -15,7 +15,7 @@ from conftest import REPO_ROOT
 
 SKILLS = ("sdd-init", "sdd-update", "sdd-grill", "sdd-rebuild", "sdd-drive")
 # The skills whose wording is checked.
-WORDING_CHECKED = ("sdd-grill", "sdd-rebuild", "sdd-drive")
+WORDING_CHECKED = ("sdd-grill", "sdd-rebuild")
 SECTION = "## Agent differences"
 
 # Allowed only inside the Agent differences section.

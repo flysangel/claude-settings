@@ -27,7 +27,6 @@ FLAG = "--ignore-checklists"
 
 @pytest.fixture
 def m(drive_module):  # noqa: F811
-    drive_module.load_grill()
     return drive_module
 
 
@@ -48,7 +47,7 @@ def without_own(root: Path) -> dict:
 
 
 def start(m, root: Path, *extra: str, phase: str = "implement", agent: str = "claude"):
-    return start_step(m, root, SPEC, phase, agent, "sonnet", "Work.", *extra)
+    return start_step(m, root, SPEC, phase, agent, *extra)
 
 
 # ======================================================== status
@@ -178,13 +177,11 @@ def test_the_flag_belongs_to_start_only_and_once(m, tmp_path):
 
 
 def test_the_checks_before_the_checklists_come_first(m, tmp_path):
-    root = project(tmp_path, {UX: items(1, 1), f"specs/{SPEC}/plan-input.md": "- [constraint] New\n"})
+    root = project(tmp_path, {UX: items(1, 1)})
     write_tree(root, {"mine.txt": "x"})
     write_state(root, blank_state(attempts=[attempt(1, phase="implement", outcome=None)]))
     assert start(m, root).json["reason"] == "step-open"
     write_state(root, blank_state())
-    assert start(m, root).json["reason"] == "plan-input"
-    assert drive(m, root, "keep-plan", "--spec", SPEC).code == 0
     assert start(m, root, phase="tasks").json["reason"] == "not-next"
     assert start(m, root).json["reason"] == "dirty"
     (root / "mine.txt").unlink()

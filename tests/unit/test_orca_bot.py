@@ -442,7 +442,7 @@ def test_the_state_file_is_ignored_by_git():
 SPEC = "001-登入"
 SESSION = "session-1"
 TASKS = "- [x] T001 a\n- [ ] T002 b\n"
-RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
+RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist",
              "usage-or-repeated-failure", "merge-confirmation")
 
 
@@ -852,7 +852,7 @@ def test_the_rules_have_the_red_lines_of_the_supervision():
     soul = (BOT / "SOUL.md").read_text(encoding="utf-8")
     red_lines = soul.split("不可越界的紅線", 1)[1].split("記錄灰色地帶", 1)[0]
     assert "checklist 有未勾選的項目" in red_lines
-    assert "`plan-input.md` 有尚未套用或無法判讀的項目" in red_lines
+    assert "plan-input" not in red_lines
     uncommitted = [line for line in red_lines.splitlines() if "未提交的改動" in line]
     assert len(uncommitted) == 1 and "會受影響的" in uncommitted[0]
 
@@ -882,7 +882,7 @@ def test_the_skill_covers_the_steps_of_the_supervisor(needed):
 
 @pytest.mark.parametrize("action", [
     "worker-running", "worker-ended", "worker-unknown", "testing", "pr", "docs", "dirty", "deliver", "sync",
-    "not-handed-over-spec", "start", "test", "blocked", "question-due", "waiting", "plan-input", "checklists",
+    "not-handed-over-spec", "start", "test", "blocked", "question-due", "waiting", "checklists",
     "spec-changed",
 ])
 def test_the_skill_says_what_to_do_for_each_action(action):
@@ -899,8 +899,8 @@ def test_the_skill_names_every_red_line(kind):
     assert f"`{kind}`" in (SKILL / "SKILL.md").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("option", ["--ignore-checklists", "keep-plan"])
-def test_the_skill_leaves_these_to_the_maintainer(option):
+def test_the_skill_leaves_open_checklists_to_the_maintainer():
+    option = "--ignore-checklists"
     blocks = re.split(r"\n\s*\n", (SKILL / "SKILL.md").read_text(encoding="utf-8"))
     assert any(option in block and re.search(r"\bonly\b", block, re.IGNORECASE) and "maintainer" in block
                for block in blocks)

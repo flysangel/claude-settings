@@ -24,13 +24,14 @@ from conftest import START_TIME, SUPERVISE_PY, snapshot, write_tree
 # --------------------------------------------------------------------- helpers
 
 UNTIL = "2030-01-01T00:00:00Z"
+WHY = ("--model", "sonnet", "--reason", "Work.")  # of dispatch
 
 # Every command except handover, with all its required options, so that none of them is a usage error.
 AFTER_HANDOVER = [
     ("status",),
     ("docs",),
     ("sync",),
-    ("dispatch", "--step", "1", "--session", "s1"),
+    ("dispatch", "--step", "1", "--session", "s1", *WHY),
     ("deliver", "--spec", "001-alpha"),
     ("deliver", "--docs"),
     ("judge", "--spec", "001-alpha", "--item", "platforms", "--value", "pass", "--why", "read"),
@@ -91,6 +92,8 @@ def test_usage_errors_print_one_json_and_exit_1(bot, capsys):
         ["status", "--project", project, "--no-such-option"],
         ["status", "--project"],
         ["wait", "--project", project, "--until", UNTIL, "--reason"],
+        ["dispatch", "--project", project, "--step", "1", "--session", "s1", "--model", "sonnet"],
+        ["dispatch", "--project", project, "--step", "1", "--session", "s1", "--reason", "Work."],
     ]
     for args in cases:
         out = io.BytesIO()
@@ -117,15 +120,17 @@ def test_commands_need_a_handed_over_project(bot):
     assert record_bytes(bot) == stopped
 
 
-def test_missing_deployed_skills_is_a_dependency_error(bot):
-    skills = Path(os.environ["HOME"]) / ".claude" / "skills"
-    for name in ("sdd-grill", "sdd-drive"):
-        away = skills.parent / f"{name}-away"
-        (skills / name).rename(away)
+def test_a_missing_or_broken_sdd_drive_is_a_dependency_error(bot):
+    script = Path(os.environ["HOME"]) / ".claude" / "skills" / "sdd-drive" / "scripts" / "sdd_drive.py"
+    good = script.read_bytes()
+    for content in (None, b"raise RuntimeError\n"):
+        script.unlink()
+        if content is not None:
+            script.write_bytes(content)
         result = bot.run("handover")
-        assert (result.code, result.out.get("reason")) == (3, "dependency"), name
+        assert (result.code, result.out.get("reason")) == (3, "dependency"), content
         assert not list(bot.records.glob("*.jsonl"))
-        away.rename(skills / name)
+        script.write_bytes(good)
     bot.ok("handover")
 
 
@@ -434,7 +439,7 @@ def test_status_docs_while_main_has_no_spec(make_bot):
 def test_status_test_and_blocked_for_a_finished_spec_that_was_not_handed_over(make_bot):
     bot = make_bot({"001-alpha": "done"})
     assert bot.ok("handover")["specs"] == []
-    status = read_status(bot, "test")  # a baseline spec is tested first
+    status = read_status(bot, "test")  # a spec that was finished before is tested first
     assert next_step(status) == ("001-alpha", "test")
     assert [(row["spec"], row["handed_over"]) for row in status["specs"]] == [("001-alpha", False)]
 
@@ -446,21 +451,21 @@ def test_status_test_and_blocked_for_a_finished_spec_that_was_not_handed_over(ma
 def test_dispatch_and_status_of_an_open_step_leftovers_dirty_and_testing(bot):
     bot.ok("handover")
     before = record_bytes(bot)
-    bot.refused("not-ready", "dispatch", "--step", "1", "--session", "s1")  # no open step
+    bot.refused("not-ready", "dispatch", "--step", "1", "--session", "s1", *WHY)  # no open step
     assert record_bytes(bot) == before
 
     step = bot.start("001-alpha")
     status = read_status(bot, "worker-unknown")  # nobody is recorded for the step
-    bot.refused("not-ready", "dispatch", "--step", str(step + 1), "--session", "s1")
+    bot.refused("not-ready", "dispatch", "--step", str(step + 1), "--session", "s1", *WHY)
     assert record_bytes(bot) == before
 
-    event = bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"]
+    event = bot.ok("dispatch", "--step", str(step), "--session", "s1", *WHY)["event"]
     assert fields_of(event) == {"type": "dispatch", "spec": "001-alpha", "phase": "implement", "step": step,
                                 "agent": "claude", "model": "sonnet", "session": "s1", "reason": "Work.",
                                 "started_at": status["sdd_drive"]["open_step"]["started_at"]}
     assert bot.events("dispatch") == [event]
     written = record_bytes(bot)
-    assert bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"] == event
+    assert bot.ok("dispatch", "--step", str(step), "--session", "s1", *WHY)["event"] == event
     assert record_bytes(bot) == written
 
     # An uncommitted change of a running step is not `dirty`.
@@ -478,14 +483,14 @@ def test_dispatch_and_status_of_an_open_step_leftovers_dirty_and_testing(bot):
     read_status(bot, "worker-unknown")
 
     # The form `orca agent launch` prints names the same session.
-    bot.ok("dispatch", "--step", str(step), "--session", "s9")
-    bot.ok("dispatch", "--step", str(step), "--session", "orca_session_id:s1")
+    bot.ok("dispatch", "--step", str(step), "--session", "s9", *WHY)
+    bot.ok("dispatch", "--step", str(step), "--session", "orca_session_id:s1", *WHY)
     bot.agents = {"s1": "working"}
     read_status(bot, "worker-running")
 
     # What the abandoned step left is continued; any other uncommitted change is not.
     bot.drive("abandon", "--id", str(step))
-    bot.refused("not-ready", "dispatch", "--step", str(step), "--session", "s1")
+    bot.refused("not-ready", "dispatch", "--step", str(step), "--session", "s1", *WHY)
     assert next_step(read_status(bot, "start")) == ("001-alpha", "implement")
     write_tree(bot.workspace, {"src/other.txt": "somebody else\n"})
     read_status(bot, "dirty")
@@ -828,7 +833,7 @@ def test_the_gate_of_the_documents(bot):
 
 # ---------------------------------- ask, answer, adopt (cli.md, data-model.md §3 and §4, research.md R9)
 
-RED_LINE_KINDS = ["maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
+RED_LINE_KINDS = ["maintainer-changes", "protected-or-diverged", "spec-change", "checklist",
                   "usage-or-repeated-failure", "merge-confirmation"]
 
 
@@ -959,21 +964,25 @@ def test_status_question_due_waiting_and_an_open_step(bot):
     assert listed(read_status(bot, "worker-unknown")) == [(red, False)]
 
 
+def test_a_recorded_question_about_plan_input_is_still_read(bot):
+    """Earlier versions asked about plan-input.md; this kind is not asked any more."""
+    bot.ok("handover")
+    bot.refused("usage", *ask_args(kind="plan-input"))
+    number = bot.ask("checklist")
+    path = bot.record_file()
+    path.write_bytes(path.read_bytes().replace(b'"checklist"', b'"plan-input"'))
+    assert [q["kind"] for q in read_status(bot, "waiting")["questions"]] == ["plan-input"]
+    bot.refused("red-line", "adopt", "--question", number, "--why", "沒有回覆")
+    bot.ok("answer", "--question", number, "--text", "保留")
+    assert read_status(bot, "start")["questions"] == []
+
+
 def answer_of_a_stop(bot, kind: str) -> None:
     """The maintainer is asked about what stopped sdd-drive; the answer shows in status, the action stays."""
     question = bot.ask(kind, background="要怎麼處理？")
     assert read_status(bot, "waiting")["answer"] is None
     event = bot.ok("answer", "--question", question, "--text", "我來處理")["event"]
-    assert read_status(bot, kind if kind == "plan-input" else "checklists")["answer"] == event
-
-
-def test_status_plan_input(bot):
-    bot.commit_source({"specs/001-alpha/plan-input.md": "# Plan input\n\n- [constraint] 只使用標準函式庫\n"}, push=True)
-    bot.ok("handover")
-    status = read_status(bot, "plan-input")
-    assert status["sdd_drive"]["next"]["action"] == "plan-input"
-    assert status["sdd_drive"]["open_step"] is None and status["answer"] is None
-    answer_of_a_stop(bot, "plan-input")
+    assert read_status(bot, "checklists")["answer"] == event
 
 
 def test_status_checklists(bot):
@@ -1487,8 +1496,12 @@ def test_a_spec_the_maintainer_merged_counts_as_merged(bot):
     bot.ok("handover")
     bot.commit_source(bot.spec_files("001-alpha", "done"), push=True)
     bot.ok("sync")
-    assert read_status(bot, "test")["specs"][0]["merged"] is False  # sdd-drive decides, and has not tested it yet
+    assert read_status(bot, "test")["specs"][0]["merged"] is False  # sdd-drive decides, and has not tested and checked it yet
     assert bot.drive("test", "--spec", "001-alpha", "--agent", "claude")["passed"]
+    assert next_step(read_status(bot, "start")) == ("001-alpha", "check")
+    assert bot.finish(bot.start("001-alpha", "check"), "--convergence", "converged")["outcome"] == "succeeded"
+    read_status(bot, "sync")  # the check left main for the branch of the spec
+    bot.ok("sync")
     status = read_status(bot, "final-report")
     assert status["specs"][0]["merged"] is True and not bot.events("merge")
     assert "`001-alpha`：已合併" in bot.ok("report", "--final")["text"]
@@ -1498,7 +1511,7 @@ def test_a_step_of_a_new_clone_has_no_executor_of_the_old_one(bot, monkeypatch):
     """sdd-drive counts from 1 again in a new clone, so the number alone does not tell which step it is."""
     bot.ok("handover")
     step = bot.start("001-alpha")
-    bot.ok("dispatch", "--step", str(step), "--session", "old")
+    bot.ok("dispatch", "--step", str(step), "--session", "old", *WHY)
     bot.agents = {}
     read_status(bot, "worker-ended")
     bot.workspace.rename(bot.tmp / "away")
@@ -1510,7 +1523,7 @@ def test_a_step_of_a_new_clone_has_no_executor_of_the_old_one(bot, monkeypatch):
 
     bot.agents = {"old": "working"}
     read_status(bot, "worker-unknown")
-    event = bot.ok("dispatch", "--step", str(step), "--session", "old")["event"]  # the same words, another step
+    event = bot.ok("dispatch", "--step", str(step), "--session", "old", *WHY)["event"]  # the same words, another step
     first, second = bot.events("dispatch")
     assert second == event and first["started_at"] != second["started_at"]
     read_status(bot, "worker-running")
@@ -1545,12 +1558,9 @@ def test_a_question_does_not_stop_the_end_of_a_merge_that_happened(bot):
     assert bot.git("branch", "--format=%(refname:short)") == "main"
 
 
-@pytest.mark.parametrize("files, action, mine, other", [
-    ({"checklists/a.md": "# A\n\n- [ ] CHK001 Is it clear?\n"}, "checklists", "checklist", "plan-input"),
-    ({"plan-input.md": "# Plan input\n\n- [constraint] 只使用標準函式庫\n"}, "plan-input", "plan-input", "checklist"),
-], ids=["checklists", "plan-input"])
-def test_status_shows_only_the_answer_about_what_stopped_the_work(bot, files, action, mine, other):
-    bot.commit_source({f"specs/001-alpha/{name}": text for name, text in files.items()}, push=True)
+def test_status_shows_only_the_answer_about_what_stopped_the_work(bot):
+    action, mine, other = "checklists", "checklist", "merge-confirmation"
+    bot.commit_source({"specs/001-alpha/checklists/a.md": "# A\n\n- [ ] CHK001 Is it clear?\n"}, push=True)
     bot.ok("handover")
     bot.answered(other, text="可以")
     assert read_status(bot, action)["answer"] is None
@@ -1561,12 +1571,10 @@ def test_status_shows_only_the_answer_about_what_stopped_the_work(bot, files, ac
     assert read_status(bot, action)["answer"] == answer
 
 
-@pytest.mark.parametrize("kind, path, first, second", [
-    ("checklist", "checklists/a.md", "# A\n\n- [ ] CHK001 One?\n", "# A\n\n- [ ] CHK001 One?\n- [ ] CHK002 Two?\n"),
-    ("plan-input", "plan-input.md", "# Plan input\n\n- [constraint] 甲\n", "# Plan input\n\n- [constraint] 乙\n"),
-], ids=["checklist", "plan-input"])
-def test_an_answer_holds_only_for_the_files_it_was_about(bot, kind, path, first, second):
-    action = "checklists" if kind == "checklist" else kind
+def test_an_answer_holds_only_for_the_files_it_was_about(bot):
+    action, kind, path = "checklists", "checklist", "checklists/a.md"
+    first = "# A\n\n- [ ] CHK001 One?\n"
+    second = first + "- [ ] CHK002 Two?\n"
     bot.commit_source({f"specs/001-alpha/{path}": first}, push=True)
     bot.ok("handover")
     question = bot.answered(kind, text="照做")

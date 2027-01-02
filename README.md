@@ -176,12 +176,13 @@ Claude、agy 與 bot 三處各自處理：有衝突的那一處會列出所有�
 （Claude 派 Claude 的、agy 派 agy 的，不啟動另一家），Orca bot 的 worker 也可使用同一套介面。
 進度在兩家之間可以接續；另一個指令正在佔用專案時，會顯示是哪一家、從何時、在測試哪份 spec。過程不等核可，只在失敗、驗收不符、對照檢查找到漏做、測試不通過或步驟未結束時
 停止並回報；再輸入一次 `/sdd-drive` 會依檔案與紀錄接續。未結束的步驟一直佔用專案，直到完成或由你明確放棄（放棄不算失敗，變更保留）。
-導入前已全部勾選的 spec 是既有的基準，只測試、不做對照檢查。
+所有 spec 的完成標準相同（任務全部勾選、測試通過、做過對照檢查），導入 `sdd-drive` 前就做完的也一樣。
 implement 時，標 `[P]` 的任務由多個 subagent 同時執行，最多 5 個；執行者無法啟動 subagent 時依序執行。
-產生 plan 時一併使用該 spec 的 `plan-input.md`；plan 之後新增或修改的項目會使流程停止，由你決定重做 plan 或維持原樣。
+產生 plan 時一併使用該 spec 的 `plan-input.md`；之後的變動不追蹤，也不會使流程停止。
+implement 的執行者把自行決定的事項記在 `specs/<name>/decisions.md`，`/sdd-drive` 結束或停止時依類別全部列出。
 開始實作前，該 spec 的 checklist 有未勾選的項目也會停止（不算失敗），由你決定先審完或仍要繼續（只有一次有效）。
-每份 spec 一個分支、後一份疊在前一份之上；執行者會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
-要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv` 與 `git`。
+每份 spec 一個分支、後一份疊在前一份之上；執行者會 commit，但一律不 push；`/sdd-drive` 也不 push、不開 PR。
+紀錄存在不入庫的 `.specify/sdd-drive/`。前置需求：已導入 Spec Kit（`/sdd-init`）、`uv` 與 `git`。
 細節見 [claude/skills/sdd-drive/README.md](claude/skills/sdd-drive/README.md)。
 
 ## 交給 Project Supervisor 監督
@@ -207,7 +208,7 @@ bot 會做的事：
 - 保護檔被改動、分支分岔、PR 衝突或疑似機密外洩。
 - 需要修改 spec 或 constitution。
 - 你修改了正在實作的 spec，或不再需要它（見下方）。
-- checklist 有未勾選的項目，或 `plan-input.md` 有尚未套用、無法判讀的項目。
+- checklist 有未勾選的項目。
 - 用量無法自動恢復、連續失敗或修補 2 次仍失敗。
 
 合併門檻沒有通過的 PR 也會保留等你確認，例如高風險改動，或 bot 自行決定過需求取捨。有任何提問還沒有回覆時也不會合併。

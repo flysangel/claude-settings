@@ -1,6 +1,7 @@
-"""sdd-grill (005) holds the patterns of what looks like a secret; sdd-rebuild (012) uses that very list.
+"""sdd-grill (005) holds the patterns of what looks like a secret; sdd-rebuild (012) uses that very list
+and sdd-drive (028) holds its own copy.
 
-These tests fail as soon as the list changes what it finds, and show sdd-rebuild reads the same list. Every token below is made up; none is a real credential.
+These tests fail as soon as the list changes what it finds, and show all three scripts find the same. Every token below is made up; none is a real credential.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ import re
 import time
 
 import pytest
+
+from conftest import SDD_DRIVE_PY, load_script
 
 # 005's patterns as they were before the URL pattern of sdd-rebuild was rewritten for speed: the reference for
 # what "looks like a secret" means. The rewritten pattern must match exactly the same texts.
@@ -23,6 +26,11 @@ REFERENCE_PATTERNS = [
     re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"),
     re.compile(r"(?i)(?<![A-Za-z])(password|secret|token|api[_-]?key)\s*[=:]\s*\S"),
 ]
+
+
+@pytest.fixture(scope="module")
+def sdd_drive():
+    return load_script(SDD_DRIVE_PY, "sdd_drive_secret_patterns")
 
 
 def reference(text: str) -> bool:
@@ -167,21 +175,24 @@ def test_rebuild_uses_the_patterns_of_sdd_grill(sdd_grill, sdd_rebuild):
 
 
 @pytest.mark.parametrize("text", SECRETS)
-def test_secrets_are_found(sdd_grill, sdd_rebuild, text):
+def test_secrets_are_found(sdd_grill, sdd_rebuild, sdd_drive, text):
     assert reference(text)
     assert sdd_grill.looks_like_secret(text) and sdd_rebuild.G().looks_like_secret(text)
+    assert sdd_drive.looks_like_secret(text)
 
 
 @pytest.mark.parametrize("text", ORDINARY)
-def test_ordinary_text_is_not_found(sdd_grill, sdd_rebuild, text):
+def test_ordinary_text_is_not_found(sdd_grill, sdd_rebuild, sdd_drive, text):
     assert not reference(text)
     assert not sdd_grill.looks_like_secret(text) and not sdd_rebuild.G().looks_like_secret(text)
+    assert not sdd_drive.looks_like_secret(text)
 
 
-def test_the_patterns_agree_with_the_reference_on_every_sample(sdd_grill, sdd_rebuild):
+def test_the_patterns_agree_with_the_reference_on_every_sample(sdd_grill, sdd_rebuild, sdd_drive):
     texts = corpus()
     differ = [t for t in texts
-              if not reference(t) == sdd_grill.looks_like_secret(t) == sdd_rebuild.G().looks_like_secret(t)]
+              if not reference(t) == sdd_grill.looks_like_secret(t) == sdd_rebuild.G().looks_like_secret(t)
+              == sdd_drive.looks_like_secret(t)]
     assert differ == []
     # The random part is not trivially all one answer.
     found = sum(reference(t) for t in texts)
@@ -201,10 +212,11 @@ def test_line_scan_agrees_with_the_string_scan(sdd_grill, sdd_rebuild):
 @pytest.mark.parametrize("key", [GHP, URL, "password=FAKEpw", "a.password=FAKEpw1.b", "x." + GHP + ".y",
                                  "1.https://u:p@h", "sk-" + "b" * 24])
 @pytest.mark.parametrize("holder", ["", "target", "target.principles[0]", "features[12]", "a.b[3].c"])
-def test_a_secret_field_name_still_looks_like_one_inside_a_path(sdd_grill, sdd_rebuild, key, holder):
+def test_a_secret_field_name_still_looks_like_one_inside_a_path(sdd_grill, sdd_rebuild, sdd_drive, key, holder):
     """The last safety net of the scripts checks whole paths; a secret name must not hide behind ']' or '.'."""
     path = f"{holder}.{key}" if holder else key
     assert sdd_grill.looks_like_secret(path) and sdd_rebuild.G().looks_like_secret(path)
+    assert sdd_drive.looks_like_secret(path)
 
 
 LARGE = 4 * 1024 * 1024
@@ -222,9 +234,10 @@ LARGE = 4 * 1024 * 1024
     ("a long key header", "-----BEGIN " + "A " * (LARGE // 2)),
     ("short lines", "a.b-c 1.https://example.invalid/x\n" * (LARGE // 34)),
 ])
-def test_scanning_megabytes_stays_linear(sdd_grill, sdd_rebuild, name, text):
+def test_scanning_megabytes_stays_linear(sdd_grill, sdd_rebuild, sdd_drive, name, text):
     """Several MiB in one line, or in many short lines, are scanned in a few seconds by sdd-rebuild."""
     started = time.monotonic()
     assert sdd_rebuild.secret_lines(text) == []
     assert not sdd_grill.looks_like_secret(text)
+    assert not sdd_drive.looks_like_secret(text)
     assert time.monotonic() - started < 10, name
